@@ -453,4 +453,26 @@
     <string name="enable_snap_zones_title">窗口贴靠到屏幕边缘</string>
     <string name="enable_snap_zones_summary">将窗口拖到屏幕边缘或角落附近，即可将其放置在屏幕的一半或四分之一区域。移动窗口需要 Shizuku 或 root。</string>
     <string name="snap_zone_threshold_title">贴靠区域大小</string>
+    <!-- Drag-to-launch, dock width, auto-collapse, blur / liquid glass -->
+    <string name="drag_to_launch_title">拖动应用以在窗口中打开</string>
+    <string name="drag_to_launch_summary">将图标从程序坞向上拖出，或在应用菜单中长按应用并拖动，然后在希望打开窗口的位置松开。靠近侧边或顶部边缘松开可占据半个屏幕。</string>
+    <string name="dock_width_title">程序坞宽度</string>
+    <string name="dock_width_summary" formatted="false">以屏幕宽度的百分比表示。低于 100% 时程序坞居中显示。</string>
+    <string name="dock_edge_resize_title">拖动边缘调整程序坞大小</string>
+    <string name="dock_edge_resize_summary">向两侧拖动程序坞的左边缘或右边缘以更改其宽度。</string>
+    <string name="auto_collapse_title">程序坞自动收起时间</string>
+    <string name="auto_collapse_never">从不</string>
+    <string name="auto_collapse_3s">3 秒</string>
+    <string name="auto_collapse_5s">5 秒</string>
+    <string name="auto_collapse_10s">10 秒</string>
+    <string name="auto_collapse_30s">30 秒</string>
+    <string name="auto_collapse_60s">1 分钟</string>
+    <string name="surface_style_title">程序坞和应用菜单样式</string>
+    <string name="surface_style_solid">纯色</string>
+    <string name="surface_style_blur">模糊</string>
+    <string name="surface_style_glass">液态玻璃</string>
+    <string name="surface_blur_radius_title">模糊强度</string>
+    <string name="surface_blur_light">轻</string>
+    <string name="surface_blur_medium">中</string>
+    <string name="surface_blur_strong">强</string>
 </resources>

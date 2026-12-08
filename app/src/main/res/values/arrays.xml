@@ -139,4 +139,43 @@
         <item>32</item>
         <item>48</item>
     </string-array>
+    <!-- Dock auto-collapse delay, seconds (0 = never) -->
+    <string-array name="auto_collapse_names" translatable="false">
+        <item>@string/auto_collapse_never</item>
+        <item>@string/auto_collapse_3s</item>
+        <item>@string/auto_collapse_5s</item>
+        <item>@string/auto_collapse_10s</item>
+        <item>@string/auto_collapse_30s</item>
+        <item>@string/auto_collapse_60s</item>
+    </string-array>
+    <string-array name="auto_collapse_values" translatable="false">
+        <item>0</item>
+        <item>3</item>
+        <item>5</item>
+        <item>10</item>
+        <item>30</item>
+        <item>60</item>
+    </string-array>
+    <!-- Dock / app menu surface style -->
+    <string-array name="surface_style_names" translatable="false">
+        <item>@string/surface_style_solid</item>
+        <item>@string/surface_style_blur</item>
+        <item>@string/surface_style_glass</item>
+    </string-array>
+    <string-array name="surface_style_values" translatable="false">
+        <item>solid</item>
+        <item>blur</item>
+        <item>glass</item>
+    </string-array>
+    <!-- Blur radius, dp -->
+    <string-array name="surface_blur_radius_names" translatable="false">
+        <item>@string/surface_blur_light</item>
+        <item>@string/surface_blur_medium</item>
+        <item>@string/surface_blur_strong</item>
+    </string-array>
+    <string-array name="surface_blur_radius_values" translatable="false">
+        <item>15</item>
+        <item>30</item>
+        <item>50</item>
+    </string-array>
 </resources>

@@ -453,4 +453,26 @@
     <string name="enable_snap_zones_title">視窗貼齊到螢幕邊緣</string>
     <string name="enable_snap_zones_summary">將視窗拖到螢幕邊緣或角落附近，即可將其放置在螢幕的一半或四分之一區域。移動視窗需要 Shizuku 或 root。</string>
     <string name="snap_zone_threshold_title">貼齊區域大小</string>
+    <!-- Drag-to-launch, dock width, auto-collapse, blur / liquid glass -->
+    <string name="drag_to_launch_title">拖曳應用程式以在視窗中開啟</string>
+    <string name="drag_to_launch_summary">將圖示從 Dock 向上拖出，或在應用程式選單中長按應用程式並拖曳，然後在希望開啟視窗的位置放開。靠近側邊或頂部邊緣放開可佔據半個螢幕。</string>
+    <string name="dock_width_title">Dock 寬度</string>
+    <string name="dock_width_summary" formatted="false">以螢幕寬度的百分比表示。低於 100% 時 Dock 會置中。</string>
+    <string name="dock_edge_resize_title">拖曳邊緣調整 Dock 大小</string>
+    <string name="dock_edge_resize_summary">向兩側拖曳 Dock 的左邊緣或右邊緣以變更其寬度。</string>
+    <string name="auto_collapse_title">Dock 自動收合時間</string>
+    <string name="auto_collapse_never">永不</string>
+    <string name="auto_collapse_3s">3 秒</string>
+    <string name="auto_collapse_5s">5 秒</string>
+    <string name="auto_collapse_10s">10 秒</string>
+    <string name="auto_collapse_30s">30 秒</string>
+    <string name="auto_collapse_60s">1 分鐘</string>
+    <string name="surface_style_title">Dock 與應用程式選單樣式</string>
+    <string name="surface_style_solid">純色</string>
+    <string name="surface_style_blur">模糊</string>
+    <string name="surface_style_glass">液態玻璃</string>
+    <string name="surface_blur_radius_title">模糊強度</string>
+    <string name="surface_blur_light">輕</string>
+    <string name="surface_blur_medium">中</string>
+    <string name="surface_blur_strong">強</string>
 </resources>

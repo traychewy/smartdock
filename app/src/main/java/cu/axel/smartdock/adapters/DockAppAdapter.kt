@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import cu.axel.smartdock.R
 import cu.axel.smartdock.models.DockApp
+import cu.axel.smartdock.utils.AppDragGesture
 import cu.axel.smartdock.utils.AppUtils
 import cu.axel.smartdock.utils.ColorUtils
 import cu.axel.smartdock.utils.IconPackUtils
@@ -29,6 +30,13 @@ class DockAppAdapter(
     interface OnDockAppClickListener {
         fun onDockAppClicked(app: DockApp, view: View)
         fun onDockAppLongClicked(app: DockApp, view: View)
+
+        // Drag-to-launch: pull an icon up out of the dock and drop it on
+        // the screen. Defaults keep other implementers unaffected.
+        fun isDockAppDragEnabled(): Boolean = false
+        fun onDockAppDragStart(app: DockApp, view: View, rawX: Float, rawY: Float) {}
+        fun onDockAppDragMove(rawX: Float, rawY: Float) {}
+        fun onDockAppDragEnd(app: DockApp, rawX: Float, rawY: Float, cancelled: Boolean) {}
     }
 
     init {
@@ -125,20 +133,43 @@ class DockAppAdapter(
         var iconIv: ImageView = itemView.findViewById(R.id.icon_iv)
         var taskCounter: TextView = itemView.findViewById(R.id.task_count_badge)
         var runningIndicator: View = itemView.findViewById(R.id.running_indicator)
+        private val dragGesture = AppDragGesture(
+            upwardStart = true,
+            upwardThresholdPx = Utils.dpToPx(itemView.context, DRAG_START_DP)
+        )
 
         fun bind(app: DockApp, listener: OnDockAppClickListener) {
             itemView.setOnClickListener { view -> listener.onDockAppClicked(app, view) }
             itemView.setOnLongClickListener { view ->
                 listener.onDockAppLongClicked(app, view)
+                // A long press followed by a drag also takes the icon out,
+                // the way the One UI taskbar works.
+                dragGesture.arm(view)
                 true
+            }
+            dragGesture.callbacks = object : AppDragGesture.Callbacks {
+                override fun isEnabled() = listener.isDockAppDragEnabled()
+                override fun onDragStart(view: View, rawX: Float, rawY: Float) =
+                    listener.onDockAppDragStart(app, view, rawX, rawY)
+
+                override fun onDragMove(rawX: Float, rawY: Float) =
+                    listener.onDockAppDragMove(rawX, rawY)
+
+                override fun onDragEnd(rawX: Float, rawY: Float, cancelled: Boolean) =
+                    listener.onDockAppDragEnd(app, rawX, rawY, cancelled)
             }
             itemView.setOnTouchListener { view, event ->
                 if (event.buttonState == MotionEvent.BUTTON_SECONDARY) {
                     listener.onDockAppLongClicked(app, view)
                     return@setOnTouchListener true
                 }
-                false
+                dragGesture.onTouch(view, event)
             }
         }
+    }
+
+    companion object {
+        /** Upward pull that takes an icon out of the dock. */
+        private const val DRAG_START_DP = 24
     }
 }

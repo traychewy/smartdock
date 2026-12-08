@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 import cu.axel.smartdock.R
 import cu.axel.smartdock.models.App
 import cu.axel.smartdock.utils.ColorUtils
+import cu.axel.smartdock.utils.AppDragGesture
 import cu.axel.smartdock.utils.IconPackUtils
 import cu.axel.smartdock.utils.Utils
 import java.util.Locale
@@ -37,6 +38,13 @@ class AppAdapter(
     interface OnAppClickListener {
         fun onAppClicked(app: App, item: View)
         fun onAppLongClicked(app: App, item: View)
+
+        // Drag-to-launch from the app menu: long press, then drag the icon
+        // onto the screen. Defaults keep the desktop launcher unaffected.
+        fun isAppDragEnabled(): Boolean = false
+        fun onAppDragStart(app: App, item: View, rawX: Float, rawY: Float) {}
+        fun onAppDragMove(rawX: Float, rawY: Float) {}
+        fun onAppDragEnd(app: App, rawX: Float, rawY: Float, cancelled: Boolean) {}
     }
 
     init {
@@ -155,18 +163,34 @@ class AppAdapter(
             nameTv.maxLines = if (singleLine) 1 else 2
         }
 
+        // Upward start is off here: a vertical move must keep scrolling the
+        // grid, so only a long press arms the drag.
+        private val dragGesture = AppDragGesture(upwardStart = false, upwardThresholdPx = 0)
+
         fun bind(app: App, listener: OnAppClickListener) {
             itemView.setOnClickListener { view -> listener.onAppClicked(app, view) }
             itemView.setOnLongClickListener { view ->
                 listener.onAppLongClicked(app, view)
+                dragGesture.arm(view)
                 true
+            }
+            dragGesture.callbacks = object : AppDragGesture.Callbacks {
+                override fun isEnabled() = listener.isAppDragEnabled()
+                override fun onDragStart(view: View, rawX: Float, rawY: Float) =
+                    listener.onAppDragStart(app, view, rawX, rawY)
+
+                override fun onDragMove(rawX: Float, rawY: Float) =
+                    listener.onAppDragMove(rawX, rawY)
+
+                override fun onDragEnd(rawX: Float, rawY: Float, cancelled: Boolean) =
+                    listener.onAppDragEnd(app, rawX, rawY, cancelled)
             }
             itemView.setOnTouchListener { view, event ->
                 if (event.buttonState == MotionEvent.BUTTON_SECONDARY) {
                     listener.onAppLongClicked(app, view)
                     return@setOnTouchListener true
                 }
-                false
+                dragGesture.onTouch(view, event)
             }
         }
     }

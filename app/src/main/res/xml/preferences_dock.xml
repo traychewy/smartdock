@@ -50,5 +50,31 @@
             android:defaultValue="true"
             android:key="center_running_apps"
             android:title="@string/center_running_apps_title" />
+
+        <cu.axel.smartdock.preferences.SliderPreference
+            android:defaultValue="100"
+            android:key="dock_width"
+            android:summary="@string/dock_width_summary"
+            android:title="@string/dock_width_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="dock_edge_resize"
+            android:summary="@string/dock_edge_resize_summary"
+            android:title="@string/dock_edge_resize_title" />
+
+        <ListPreference
+            android:defaultValue="0"
+            android:entries="@array/auto_collapse_names"
+            android:entryValues="@array/auto_collapse_values"
+            android:key="auto_collapse_delay"
+            android:summary="%s"
+            android:title="@string/auto_collapse_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="drag_to_launch"
+            android:summary="@string/drag_to_launch_summary"
+            android:title="@string/drag_to_launch_title" />
     </PreferenceCategory>
 </PreferenceScreen>

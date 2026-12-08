@@ -11,6 +11,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.LabelFormatter
 import cu.axel.smartdock.R
 import cu.axel.smartdock.preferences.SliderPreference
+import cu.axel.smartdock.utils.DockResize
 
 class DockPreferences : PreferenceFragmentCompat() {
     override fun onCreatePreferences(arg0: Bundle?, arg1: String?) {
@@ -36,6 +37,27 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.addOnChangeListener { _, value, _ ->
                     activationArea.sharedPreferences!!.edit {
                         putString(activationArea.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
+        val dockWidth = findPreference<SliderPreference>("dock_width")!!
+        dockWidth.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = dockWidth.slider
+                slider.isTickVisible = false
+                slider.labelBehavior = LabelFormatter.LABEL_GONE
+                slider.stepSize = 1f
+                // Same range as the edge drag on the dock (DockResize); a
+                // value outside the slider's range would crash it.
+                slider.valueFrom = DockResize.MIN_PERCENT.toFloat()
+                slider.valueTo = DockResize.MAX_PERCENT.toFloat()
+                slider.value = DockResize.parsePercent(
+                    dockWidth.sharedPreferences!!.getString(dockWidth.key, "100")
+                ).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    dockWidth.sharedPreferences!!.edit {
+                        putString(dockWidth.key, value.toInt().toString())
                     }
                 }
             }

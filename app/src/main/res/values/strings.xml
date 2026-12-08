@@ -454,4 +454,26 @@
     <string name="enable_snap_zones_title">Snap windows to screen edges</string>
     <string name="enable_snap_zones_summary">Drag a window near a screen edge or corner to place it in half or a quarter of the display. Moving windows needs Shizuku or root.</string>
     <string name="snap_zone_threshold_title">Snap zone size</string>
+    <!-- Drag-to-launch, dock width, auto-collapse, blur / liquid glass -->
+    <string name="drag_to_launch_title">Drag apps to open them in a window</string>
+    <string name="drag_to_launch_summary">Pull an icon up out of the dock, or long-press an app in the app menu and drag it, then drop it where the window should open. Drop near a side or top edge to fill half the screen.</string>
+    <string name="dock_width_title">Dock width</string>
+    <string name="dock_width_summary" formatted="false">Width as a percent of the screen. Below 100% the dock is centered.</string>
+    <string name="dock_edge_resize_title">Resize the dock by dragging its edges</string>
+    <string name="dock_edge_resize_summary">Drag the left or right edge of the dock sideways to change its width.</string>
+    <string name="auto_collapse_title">Collapse the dock after</string>
+    <string name="auto_collapse_never">Never</string>
+    <string name="auto_collapse_3s">3 seconds</string>
+    <string name="auto_collapse_5s">5 seconds</string>
+    <string name="auto_collapse_10s">10 seconds</string>
+    <string name="auto_collapse_30s">30 seconds</string>
+    <string name="auto_collapse_60s">1 minute</string>
+    <string name="surface_style_title">Dock and app menu style</string>
+    <string name="surface_style_solid">Solid</string>
+    <string name="surface_style_blur">Blur</string>
+    <string name="surface_style_glass">Liquid glass</string>
+    <string name="surface_blur_radius_title">Blur strength</string>
+    <string name="surface_blur_light">Light</string>
+    <string name="surface_blur_medium">Medium</string>
+    <string name="surface_blur_strong">Strong</string>
 </resources>

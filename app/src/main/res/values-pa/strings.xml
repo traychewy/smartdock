@@ -454,4 +454,26 @@
     <string name="enable_snap_zones_title">ਵਿੰਡੋਆਂ ਸਕਰੀਨ ਕਿਨਾਰਿਆਂ ਨਾਲ ਲਗਾਓ</string>
     <string name="enable_snap_zones_summary">ਵਿੰਡੋ ਨੂੰ ਸਕਰੀਨ ਦੇ ਕਿਨਾਰੇ ਜਾਂ ਕੋਨੇ ਦੇ ਨੇੜੇ ਘਸੀਟੋ ਤਾਂ ਜੋ ਇਸਨੂੰ ਸਕਰੀਨ ਦੇ ਅੱਧ ਜਾਂ ਇੱਕ ਚੌਥਾਈ ਵਿੱਚ ਰੱਖਿਆ ਜਾ ਸਕੇ। ਵਿੰਡੋਆਂ ਹਿਲਾਉਣ ਲਈ Shizuku ਜਾਂ root ਚਾਹੀਦਾ ਹੈ।</string>
     <string name="snap_zone_threshold_title">ਸਨੈਪ ਜ਼ੋਨ ਦਾ ਆਕਾਰ</string>
+    <!-- Drag-to-launch, dock width, auto-collapse, blur / liquid glass -->
+    <string name="drag_to_launch_title">ਐਪਾਂ ਨੂੰ ਵਿੰਡੋ ਵਿੱਚ ਖੋਲ੍ਹਣ ਲਈ ਘਸੀਟੋ</string>
+    <string name="drag_to_launch_summary">ਡੌਕ ਵਿੱਚੋਂ ਕਿਸੇ ਆਈਕਨ ਨੂੰ ਉੱਪਰ ਖਿੱਚੋ, ਜਾਂ ਐਪ ਮੀਨੂ ਵਿੱਚ ਕਿਸੇ ਐਪ ਨੂੰ ਦਬਾ ਕੇ ਰੱਖੋ ਅਤੇ ਘਸੀਟੋ, ਫਿਰ ਉੱਥੇ ਛੱਡੋ ਜਿੱਥੇ ਵਿੰਡੋ ਖੁੱਲ੍ਹਣੀ ਚਾਹੀਦੀ ਹੈ। ਅੱਧੀ ਸਕਰੀਨ ਭਰਨ ਲਈ ਪਾਸੇ ਜਾਂ ਉੱਪਰਲੇ ਕਿਨਾਰੇ ਦੇ ਨੇੜੇ ਛੱਡੋ।</string>
+    <string name="dock_width_title">ਡੌਕ ਦੀ ਚੌੜਾਈ</string>
+    <string name="dock_width_summary" formatted="false">ਸਕਰੀਨ ਦੇ ਪ੍ਰਤੀਸ਼ਤ ਵਜੋਂ ਚੌੜਾਈ। 100% ਤੋਂ ਘੱਟ ਹੋਣ ਤੇ ਡੌਕ ਵਿਚਕਾਰ ਰਹਿੰਦਾ ਹੈ।</string>
+    <string name="dock_edge_resize_title">ਕਿਨਾਰੇ ਘਸੀਟ ਕੇ ਡੌਕ ਦਾ ਆਕਾਰ ਬਦਲੋ</string>
+    <string name="dock_edge_resize_summary">ਡੌਕ ਦੀ ਚੌੜਾਈ ਬਦਲਣ ਲਈ ਉਸਦੇ ਖੱਬੇ ਜਾਂ ਸੱਜੇ ਕਿਨਾਰੇ ਨੂੰ ਪਾਸੇ ਵੱਲ ਘਸੀਟੋ।</string>
+    <string name="auto_collapse_title">ਇੰਨੇ ਸਮੇਂ ਬਾਅਦ ਡੌਕ ਲੁਕਾਓ</string>
+    <string name="auto_collapse_never">ਕਦੇ ਨਹੀਂ</string>
+    <string name="auto_collapse_3s">3 ਸਕਿੰਟ</string>
+    <string name="auto_collapse_5s">5 ਸਕਿੰਟ</string>
+    <string name="auto_collapse_10s">10 ਸਕਿੰਟ</string>
+    <string name="auto_collapse_30s">30 ਸਕਿੰਟ</string>
+    <string name="auto_collapse_60s">1 ਮਿੰਟ</string>
+    <string name="surface_style_title">ਡੌਕ ਅਤੇ ਐਪ ਮੀਨੂ ਦੀ ਸ਼ੈਲੀ</string>
+    <string name="surface_style_solid">ਠੋਸ</string>
+    <string name="surface_style_blur">ਧੁੰਦਲਾ</string>
+    <string name="surface_style_glass">ਤਰਲ ਸ਼ੀਸ਼ਾ</string>
+    <string name="surface_blur_radius_title">ਧੁੰਦਲੇਪਣ ਦੀ ਤਾਕਤ</string>
+    <string name="surface_blur_light">ਹਲਕਾ</string>
+    <string name="surface_blur_medium">ਦਰਮਿਆਨਾ</string>
+    <string name="surface_blur_strong">ਤੇਜ਼</string>
 </resources>

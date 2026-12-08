@@ -453,4 +453,26 @@
     <string name="enable_snap_zones_title">Fenster an Bildschirmrändern einrasten</string>
     <string name="enable_snap_zones_summary">Fenster nahe an einen Bildschirmrand oder eine Ecke ziehen, um sie in der Hälfte oder einem Viertel des Bildschirms zu platzieren. Das Verschieben von Fenstern benötigt Shizuku oder Root.</string>
     <string name="snap_zone_threshold_title">Größe der Einrastzone</string>
+    <!-- Drag-to-launch, dock width, auto-collapse, blur / liquid glass -->
+    <string name="drag_to_launch_title">Apps zum Öffnen in ein Fenster ziehen</string>
+    <string name="drag_to_launch_summary">Ein Symbol aus dem Dock nach oben ziehen oder eine App im App-Menü lange drücken und ziehen, dann dort loslassen, wo sich das Fenster öffnen soll. Nahe am seitlichen oder oberen Rand loslassen, um den halben Bildschirm zu füllen.</string>
+    <string name="dock_width_title">Dock-Breite</string>
+    <string name="dock_width_summary" formatted="false">Breite in Prozent des Bildschirms. Unter 100 % wird das Dock zentriert.</string>
+    <string name="dock_edge_resize_title">Dock-Größe durch Ziehen der Ränder ändern</string>
+    <string name="dock_edge_resize_summary">Den linken oder rechten Rand des Docks seitlich ziehen, um seine Breite zu ändern.</string>
+    <string name="auto_collapse_title">Dock einklappen nach</string>
+    <string name="auto_collapse_never">Nie</string>
+    <string name="auto_collapse_3s">3 Sekunden</string>
+    <string name="auto_collapse_5s">5 Sekunden</string>
+    <string name="auto_collapse_10s">10 Sekunden</string>
+    <string name="auto_collapse_30s">30 Sekunden</string>
+    <string name="auto_collapse_60s">1 Minute</string>
+    <string name="surface_style_title">Stil von Dock und App-Menü</string>
+    <string name="surface_style_solid">Deckend</string>
+    <string name="surface_style_blur">Unschärfe</string>
+    <string name="surface_style_glass">Flüssiges Glas</string>
+    <string name="surface_blur_radius_title">Stärke der Unschärfe</string>
+    <string name="surface_blur_light">Leicht</string>
+    <string name="surface_blur_medium">Mittel</string>
+    <string name="surface_blur_strong">Stark</string>
 </resources>

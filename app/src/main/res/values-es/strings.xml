@@ -451,4 +451,26 @@
     <string name="enable_snap_zones_title">Acoplar ventanas a los bordes de la pantalla</string>
     <string name="enable_snap_zones_summary">Arrastra una ventana cerca de un borde o esquina de la pantalla para colocarla en la mitad o un cuarto de la pantalla. Mover ventanas necesita Shizuku o root.</string>
     <string name="snap_zone_threshold_title">Tamaño de la zona de anclado</string>
+    <!-- Drag-to-launch, dock width, auto-collapse, blur / liquid glass -->
+    <string name="drag_to_launch_title">Arrastrar apps para abrirlas en una ventana</string>
+    <string name="drag_to_launch_summary">Arrastra un icono hacia arriba fuera del dock, o mantén pulsada una app en el menú de apps y arrástrala, y suéltala donde deba abrirse la ventana. Suéltala cerca de un borde lateral o superior para ocupar media pantalla.</string>
+    <string name="dock_width_title">Ancho del dock</string>
+    <string name="dock_width_summary" formatted="false">Ancho como porcentaje de la pantalla. Por debajo del 100 % el dock se centra.</string>
+    <string name="dock_edge_resize_title">Cambiar el tamaño del dock arrastrando sus bordes</string>
+    <string name="dock_edge_resize_summary">Arrastra hacia los lados el borde izquierdo o derecho del dock para cambiar su ancho.</string>
+    <string name="auto_collapse_title">Ocultar el dock tras</string>
+    <string name="auto_collapse_never">Nunca</string>
+    <string name="auto_collapse_3s">3 segundos</string>
+    <string name="auto_collapse_5s">5 segundos</string>
+    <string name="auto_collapse_10s">10 segundos</string>
+    <string name="auto_collapse_30s">30 segundos</string>
+    <string name="auto_collapse_60s">1 minuto</string>
+    <string name="surface_style_title">Estilo del dock y del menú de apps</string>
+    <string name="surface_style_solid">Sólido</string>
+    <string name="surface_style_blur">Desenfoque</string>
+    <string name="surface_style_glass">Cristal líquido</string>
+    <string name="surface_blur_radius_title">Intensidad del desenfoque</string>
+    <string name="surface_blur_light">Suave</string>
+    <string name="surface_blur_medium">Media</string>
+    <string name="surface_blur_strong">Fuerte</string>
 </resources>

@@ -31,6 +31,8 @@ import android.content.res.Configuration
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbManager
 import android.media.AudioManager
@@ -125,6 +127,9 @@ import cu.axel.smartdock.utils.AppUtils
 import cu.axel.smartdock.utils.ColorUtils
 import cu.axel.smartdock.utils.ColorUtils.getMainColors
 import cu.axel.smartdock.utils.SnapZones
+import cu.axel.smartdock.utils.DragLaunch
+import cu.axel.smartdock.utils.DockResize
+import cu.axel.smartdock.utils.SurfaceStyle
 import cu.axel.smartdock.utils.CrashLog
 import cu.axel.smartdock.utils.DockServiceState
 import cu.axel.smartdock.utils.UpdateChecker
@@ -238,6 +243,28 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var shortcutBindings: List<ShortcutBindings.Binding> = emptyList()
     private var systemApp = false
     private var preferSecondaryDisplay = false
+
+    // Drag-to-launch (dock icons and app menu): the floating icon that
+    // follows the finger, the frame showing where the window will open,
+    // and the context menus a long press may have opened before the drag.
+    private var dragGhost: ImageView? = null
+    private var dragPreview: View? = null
+    private var dragActive = false
+    private var dragFromMenu = false
+    private var dockAppContextMenu: View? = null
+    private var appContextMenu: View? = null
+
+    // Dock width resize by dragging its left/right edge.
+    private var dockResizing = false
+    private var resizeRightEdge = true
+    private var resizeDownRawX = 0f
+    private var resizeStartPercent = DockResize.MAX_PERCENT
+    private var resizePercent = DockResize.MAX_PERCENT
+
+    // Auto-collapse: hide the dock after a period without interaction. Its
+    // own handler, because dockHandler is cleared wholesale on show/hide.
+    private val collapseHandler = Handler(Looper.getMainLooper())
+    private val collapseRunnable = Runnable { collapseDockIfIdle() }
     // Labels of the deep shortcuts currently listed in the pin-shortcut
     // submenu; lets the click handler tell shortcut entries apart from
     // other Action items with the same icon.
@@ -670,6 +697,346 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     override fun onDockAppLongClicked(app: DockApp, view: View) {
         showDockAppContextMenu(app, view)
+    }
+
+    // ---- Drag-to-launch ----
+    //
+    // Pull an icon up out of the dock (or long-press then drag, from the
+    // dock or the app menu) and drop it on the screen: the app opens in a
+    // window centered on the drop point, or tiled to a half/quarter when
+    // dropped near a side/top edge or corner (DragLaunch). Dropping back on
+    // the dock cancels. A running app is brought to front and moved there
+    // (the move needs Shizuku/root); otherwise it launches with those bounds.
+
+    private val dragGhostDp = 56
+
+    /** Fingertip drops are less precise than window drags. */
+    private val dragEdgeMinDp = 48
+
+    override fun isDockAppDragEnabled() = sharedPreferences.getBoolean("drag_to_launch", true)
+
+    override fun isAppDragEnabled() = sharedPreferences.getBoolean("drag_to_launch", true)
+
+    override fun onDockAppDragStart(app: DockApp, view: View, rawX: Float, rawY: Float) {
+        startAppDrag(iconPackUtils?.getAppThemedIcon(app.packageName) ?: app.icon, false)
+    }
+
+    override fun onDockAppDragMove(rawX: Float, rawY: Float) = updateAppDrag(rawX, rawY)
+
+    override fun onDockAppDragEnd(app: DockApp, rawX: Float, rawY: Float, cancelled: Boolean) {
+        val target = finishAppDrag(rawX, rawY, cancelled) ?: return
+        val running = app.tasks.firstOrNull { it.id != -1 }
+        val pinnedOnly = app.tasks.isNotEmpty() && app.tasks[0].id == -1
+        launchAtDrop(app.packageName, null, running, target, pinnedOnly)
+    }
+
+    override fun onAppDragStart(app: App, item: View, rawX: Float, rawY: Float) {
+        startAppDrag(iconPackUtils?.getAppThemedIcon(app.packageName) ?: app.icon, true)
+    }
+
+    override fun onAppDragMove(rawX: Float, rawY: Float) = updateAppDrag(rawX, rawY)
+
+    override fun onAppDragEnd(app: App, rawX: Float, rawY: Float, cancelled: Boolean) {
+        val target = finishAppDrag(rawX, rawY, cancelled) ?: return
+        // The calculator result row is not an app.
+        if (app.packageName == "$packageName.calc") return
+        val running = if (::tasks.isInitialized)
+            tasks.firstOrNull { it.packageName == app.packageName && it.id != -1 } else null
+        launchAtDrop(app.packageName, app, running, target, false)
+    }
+
+    /** The display the dock (and its overlays) live on. */
+    private fun dockDisplayId(): Int =
+        if (preferSecondaryDisplay) DeviceUtils.getSecondaryDisplay(context)?.displayId
+            ?: Display.DEFAULT_DISPLAY else Display.DEFAULT_DISPLAY
+
+    private fun dragOverlayParams(width: Int, height: Int) =
+        WindowManager.LayoutParams().apply {
+            type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            format = PixelFormat.TRANSLUCENT
+            // Raw touch coordinates are display coordinates: lay the
+            // overlays out against the whole display, not the area left
+            // between the system bars.
+            flags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            fitInsetsTypes = 0
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            gravity = Gravity.TOP or Gravity.START
+            this.width = width
+            this.height = height
+        }
+
+    private fun startAppDrag(icon: Drawable?, fromMenu: Boolean) {
+        removeDragOverlays()
+        dragActive = true
+        dragFromMenu = fromMenu
+        dismissAppContextMenus()
+        // Hide the menu without removing its window: the drag's touch
+        // stream belongs to that window and would be cancelled with it.
+        if (fromMenu && appMenuVisible) appMenu?.alpha = 0f
+        dock?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+
+        // Preview first, then the icon, so the icon draws above the frame.
+        val preview = View(context)
+        val background = AppCompatResources.getDrawable(context, R.drawable.round_rect)?.mutate()
+        background?.setColorFilter(
+            getMainColors(sharedPreferences, this)[0], PorterDuff.Mode.SRC_ATOP
+        )
+        background?.alpha = 110
+        preview.background = background
+        preview.visibility = View.INVISIBLE
+        try {
+            windowManager.addView(preview, dragOverlayParams(1, 1))
+            dragPreview = preview
+        } catch (e: Exception) {
+            Log.e(packageName, "drag preview failed: $e")
+        }
+
+        val size = Utils.dpToPx(context, dragGhostDp)
+        val ghost = ImageView(context)
+        ghost.setImageDrawable(icon?.constantState?.newDrawable()?.mutate() ?: icon)
+        ghost.scaleType = ImageView.ScaleType.FIT_CENTER
+        ghost.alpha = 0.9f
+        try {
+            windowManager.addView(ghost, dragOverlayParams(size, size))
+            dragGhost = ghost
+        } catch (e: Exception) {
+            Log.e(packageName, "drag icon failed: $e")
+        }
+    }
+
+    private fun updateAppDrag(rawX: Float, rawY: Float) {
+        if (!dragActive) return
+        dragGhost?.let { ghost ->
+            val params = ghost.layoutParams as WindowManager.LayoutParams
+            params.x = rawX.toInt() - params.width / 2
+            params.y = rawY.toInt() - params.height / 2
+            try {
+                windowManager.updateViewLayout(ghost, params)
+            } catch (_: Exception) {
+            }
+        }
+        val preview = dragPreview ?: return
+        val target = dragTarget(rawX, rawY)
+        if (target == null) {
+            preview.visibility = View.INVISIBLE
+            return
+        }
+        val bounds = target.second.bounds
+        val params = preview.layoutParams as WindowManager.LayoutParams
+        params.x = bounds.left
+        params.y = bounds.top
+        params.width = bounds.right - bounds.left
+        params.height = bounds.bottom - bounds.top
+        preview.visibility = View.VISIBLE
+        try {
+            windowManager.updateViewLayout(preview, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Where a drop at (rawX, rawY) would open the window, on which display. */
+    private fun dragTarget(rawX: Float, rawY: Float): Pair<Int, DragLaunch.Target>? {
+        val displayId = dockDisplayId()
+        val usable = snapUsableArea(displayId) ?: return null
+        val standard = AppUtils.makeLaunchBounds(context, "standard", dockHeight, displayId)
+        val prefThreshold =
+            sharedPreferences.getString("snap_zone_threshold", "24")!!.toIntOrNull() ?: 24
+        val threshold = Utils.dpToPx(this, max(prefThreshold, dragEdgeMinDp))
+        val target = DragLaunch.targetFor(
+            usable.left, usable.top, usable.width(), usable.height(),
+            rawX.toInt(), rawY.toInt(), standard.width(), standard.height(), threshold
+        ) ?: return null
+        return displayId to target
+    }
+
+    /** End the drag; returns the drop target, or null to launch nothing. */
+    private fun finishAppDrag(
+        rawX: Float, rawY: Float, cancelled: Boolean
+    ): Pair<Int, DragLaunch.Target>? {
+        if (!dragActive) return null
+        val target = if (cancelled) null else dragTarget(rawX, rawY)
+        removeDragOverlays()
+        dragActive = false
+        if (dragFromMenu) {
+            if (target != null && appMenuVisible) hideAppMenu()
+            appMenu?.alpha = 1f
+        }
+        scheduleDockCollapse()
+        return target
+    }
+
+    private fun removeDragOverlays() {
+        for (view in listOf(dragGhost, dragPreview)) {
+            if (view != null && view.isAttachedToWindow) {
+                try {
+                    windowManager.removeView(view)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        dragGhost = null
+        dragPreview = null
+    }
+
+    private fun dismissAppContextMenus() {
+        for (menu in listOf(dockAppContextMenu, appContextMenu)) {
+            if (menu != null && menu.isAttachedToWindow) {
+                try {
+                    windowManager.removeView(menu)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        dockAppContextMenu = null
+        appContextMenu = null
+    }
+
+    private fun launchAtDrop(
+        packageName: String, app: App?, runningTask: AppTask?,
+        target: Pair<Int, DragLaunch.Target>, pinnedShortcutOnly: Boolean
+    ) {
+        val (displayId, dropTarget) = target
+        val b = dropTarget.bounds
+        val rect = Rect(b.left, b.top, b.right, b.bottom)
+        val wrapper = activityManagerWrapper
+        if (runningTask != null && wrapper != null && wrapper.isAlive()) {
+            // Already running: bring it up and move it to the drop spot.
+            activityManager.moveTaskToFront(runningTask.id, 0)
+            collapseHandler.postDelayed({ wrapper.resizeTask(runningTask.id, rect) }, 150)
+            if (!isPinned && sharedPreferences.getBoolean("auto_pin", true)) pinDock()
+            dockHandler.postDelayed({ updateRunningTasks() }, Timers.RUNNING_TASKS_REFRESH_MS)
+            return
+        }
+        if (pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)) return
+        launchApp(
+            "custom", packageName, null, app, displayId,
+            rememberMode = false, boundsOverride = rect
+        )
+    }
+
+    // ---- Auto-collapse ----
+
+    /** (Re)start the idle timer; a delay of 0 means never collapse. */
+    private fun scheduleDockCollapse() {
+        collapseHandler.removeCallbacks(collapseRunnable)
+        val seconds =
+            sharedPreferences.getString("auto_collapse_delay", "0")!!.toIntOrNull() ?: 0
+        if (seconds <= 0) return
+        collapseHandler.postDelayed(collapseRunnable, seconds * 1000L)
+    }
+
+    private fun collapseDockIfIdle() {
+        if (!::dockLayout.isInitialized || !dockLayout.isVisible) return
+        // Never fold the dock away from under something the user is in.
+        if (appMenuVisible || quickSettingsPanelVisible || powerMenuVisible ||
+            dragActive || dockResizing
+        ) {
+            scheduleDockCollapse()
+            return
+        }
+        if (isPinned) unpinDock() else hideDock(0)
+    }
+
+    // ---- Dock width ----
+
+    private fun applyDockWidth(update: Boolean = true) {
+        setDockWidthPercent(
+            DockResize.parsePercent(sharedPreferences.getString("dock_width", "100")), update
+        )
+    }
+
+    private fun setDockWidthPercent(percent: Int, update: Boolean) {
+        if (!::dockLayoutParams.isInitialized) return
+        if (percent >= DockResize.MAX_PERCENT) {
+            dockLayoutParams.width = WindowManager.LayoutParams.MATCH_PARENT
+            dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.START
+        } else {
+            val displayWidth = DeviceUtils.getDisplayBounds(context, dockDisplayId()).width()
+            dockLayoutParams.width = DockResize.widthPx(percent, displayWidth).coerceAtLeast(1)
+            dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        }
+        if (update && dock != null) {
+            try {
+                windowManager.updateViewLayout(dock, dockLayoutParams)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Keep the system back gesture off the dock's resize bands, so dragging
+     * an edge resizes instead of going back (the bands sit on the screen
+     * edges when the dock is full width).
+     */
+    private fun updateDockGestureExclusion() {
+        val d = dock ?: return
+        if (!sharedPreferences.getBoolean("dock_edge_resize", true)) {
+            d.systemGestureExclusionRects = emptyList()
+            return
+        }
+        val grip = d.edgeGripPx
+        d.systemGestureExclusionRects = listOf(
+            Rect(0, 0, grip, d.height), Rect(d.width - grip, 0, d.width, d.height)
+        )
+    }
+
+    private val dockEdgeResizeListener = object : HoverInterceptorLayout.EdgeResizeListener {
+        override fun canResize() = sharedPreferences.getBoolean("dock_edge_resize", true) &&
+                ::dockLayout.isInitialized && dockLayout.isVisible
+
+        override fun onResizeStart(rightEdge: Boolean, downRawX: Float) {
+            dockResizing = true
+            resizeRightEdge = rightEdge
+            resizeDownRawX = downRawX
+            resizeStartPercent =
+                DockResize.parsePercent(sharedPreferences.getString("dock_width", "100"))
+            resizePercent = resizeStartPercent
+        }
+
+        override fun onResizeMove(rawX: Float) {
+            val displayWidth = DeviceUtils.getDisplayBounds(context, dockDisplayId()).width()
+            val percent = DockResize.percentFor(
+                resizeStartPercent, resizeRightEdge, resizeDownRawX, rawX, displayWidth
+            )
+            if (percent != resizePercent) {
+                resizePercent = percent
+                setDockWidthPercent(percent, true)
+            }
+        }
+
+        override fun onResizeEnd(rawX: Float) {
+            onResizeMove(rawX)
+            dockResizing = false
+            sharedPreferences.edit().putString("dock_width", resizePercent.toString()).apply()
+            scheduleDockCollapse()
+        }
+    }
+
+    // ---- Blur / liquid glass surfaces ----
+
+    private fun applyDockSurface() {
+        val alphaOverride =
+            if (sharedPreferences.getBoolean("override_dock_background_alpha", false))
+                sharedPreferences.getInt("dock_background_alpha", 255) else null
+        SurfaceStyle.apply(
+            context, sharedPreferences, dockLayout,
+            getMainColors(sharedPreferences, this)[0],
+            round = sharedPreferences.getBoolean("round_dock", false),
+            alphaOverride = alphaOverride
+        )
+    }
+
+    private fun applyAppMenuSurface() {
+        val menu = appMenu ?: return
+        SurfaceStyle.apply(
+            context, sharedPreferences, menu,
+            getMainColors(sharedPreferences, this)[0],
+            round = !sharedPreferences.getBoolean("app_menu_fullscreen", false)
+        )
     }
 
     // Pinned deep shortcuts carry no component and no running task; when the
@@ -1356,6 +1723,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val anim = AnimationUtils.loadAnimation(context, R.anim.slide_up)
         dockLayout.visibility = View.VISIBLE
         dockLayout.startAnimation(anim)
+        scheduleDockCollapse()
     }
 
     fun pinDock() {
@@ -1363,6 +1731,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         pinBtn.setImageResource(R.drawable.ic_pin)
         if (dockLayout.isGone)
             showDock()
+        scheduleDockCollapse()
     }
 
     private fun unpinDock() {
@@ -1429,7 +1798,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         displayId: Int = Display.DEFAULT_DISPLAY,
         newInstance: Boolean = false,
         rememberMode: Boolean = true,
-        allowSecondary: Boolean = true
+        allowSecondary: Boolean = true,
+        boundsOverride: Rect? = null
     ) {
         var launchMode = mode
         if (launchMode == null)
@@ -1446,7 +1816,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // mode; if the geometry is gone (old DB, cleared row) the standard
         // window is used instead of passing unusable bounds.
         var customBounds: Rect? = null
-        if (launchMode == "custom" && packageName != null) {
+        if (boundsOverride != null) {
+            // Drag-to-launch: one-off bounds from the drop point.
+            launchMode = "custom"
+            customBounds = boundsOverride
+        } else if (launchMode == "custom" && packageName != null) {
             val saved = db.getWindowGeometry(packageName)
             if (saved != null && saved.width() > 0 && saved.height() > 0)
                 customBounds = saved
@@ -1679,6 +2053,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         windowManager.addView(appMenu, layoutParams)
         appMenuVisible = true
+        // Blur hangs off the window, so the glass surface goes on after
+        // the menu's window exists.
+        if (SurfaceStyle.style(sharedPreferences) != SurfaceStyle.SOLID)
+            applyAppMenuSurface()
     }
 
     fun hideAppMenu() {
@@ -1690,6 +2068,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
         windowManager.removeView(appMenu)
         appMenuVisible = false
+        appMenu?.alpha = 1f
+        scheduleDockCollapse()
     }
 
     private suspend fun fetchInstalledApps(): ArrayList<App> = withContext(Dispatchers.Default) {
@@ -2149,6 +2529,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             }
         }
         windowManager.addView(view, layoutParams)
+        dockAppContextMenu = view
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -2354,6 +2735,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             }
         }
         windowManager.addView(view, layoutParams)
+        appContextMenu = view
     }
 
     override fun onSharedPreferenceChanged(p1: SharedPreferences, preference: String?) {
@@ -2401,6 +2783,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             dockHandle!!.alpha = sharedPreferences.getString("handle_opacity", "0.5")!!.toFloat()
         else if (preference == "dock_height")
             updateDockHeight()
+        else if (preference == "dock_width") {
+            if (!dockResizing) applyDockWidth()
+        } else if (preference == "dock_edge_resize")
+            updateDockGestureExclusion()
+        else if (preference == "auto_collapse_delay")
+            scheduleDockCollapse()
+        else if (preference.startsWith("surface_"))
+            applyTheme()
         else if (preference == "handle_position")
             updateHandlePosition()
         else if (preference.startsWith("show_battery_level"))
@@ -2541,6 +2931,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         updateNavigationBar()
         updateQuickSettings()
         updateBatteryBtn()
+        // The width is a percent of the display width, which rotation
+        // changes.
+        applyDockWidth()
         if (appMenuVisible)
             hideAppMenu()
     }
@@ -2994,7 +3387,15 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     fun applyTheme() {
         updateDockBackgroundColor()
-        ColorUtils.applyMainColor(context, sharedPreferences, appMenu!!)
+        if (SurfaceStyle.style(sharedPreferences) == SurfaceStyle.SOLID) {
+            // Coming back from blur/glass: give the menu its plain shape
+            // again before tinting it (the tint flattens a layered surface).
+            appMenu!!.setBackgroundResource(
+                if (sharedPreferences.getBoolean("app_menu_fullscreen", false)) R.drawable.rect
+                else R.drawable.round_rect
+            )
+            ColorUtils.applyMainColor(context, sharedPreferences, appMenu!!)
+        } else if (appMenuVisible) applyAppMenuSurface()
         ColorUtils.applySecondaryColor(context, sharedPreferences, searchEntry)
         ColorUtils.applySecondaryColor(context, sharedPreferences, backBtn)
         ColorUtils.applySecondaryColor(context, sharedPreferences, homeBtn)
@@ -3134,12 +3535,26 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     private fun updateDockBackgroundColor() {
+        if (SurfaceStyle.style(sharedPreferences) != SurfaceStyle.SOLID) {
+            applyDockSurface()
+            return
+        }
+        // Coming back from blur/glass: restore the plain shape first.
+        if (dockLayout.background is LayerDrawable)
+            dockLayout.setBackgroundResource(
+                if (sharedPreferences.getBoolean("round_dock", false)) R.drawable.round_rect
+                else R.drawable.rect
+            )
         ColorUtils.applyMainColor(context, sharedPreferences, dockLayout)
         if (sharedPreferences.getBoolean("override_dock_background_alpha", false))
             applyDockAlpha()
     }
 
     private fun applyDockAlpha() {
+        if (SurfaceStyle.style(sharedPreferences) != SurfaceStyle.SOLID) {
+            applyDockSurface()
+            return
+        }
         val alpha = sharedPreferences.getInt("dock_background_alpha", 255)
         dockLayout.background.alpha = alpha
     }
@@ -3170,6 +3585,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             displayManager.unregisterDisplayListener(displayListener)
         connectivityManager.unregisterNetworkCallback(wifiNetworkCallback)
         hideSnapPreview()
+        collapseHandler.removeCallbacksAndMessages(null)
+        removeDragOverlays()
         removeAllViews()
         unbindService(notificationServiceConnection)
         super.onDestroy()
@@ -3337,6 +3754,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         placeRunningApps()
 
         dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.START
+        applyDockWidth(update = false)
+        dock!!.edgeGripPx = Utils.dpToPx(context, DockResize.GRIP_DP)
+        dock!!.edgeResizeListener = dockEdgeResizeListener
+        dock!!.onUserInteraction = { scheduleDockCollapse() }
+        dock!!.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateDockGestureExclusion()
+        }
         windowManager.addView(dock, dockLayoutParams)
 
         //Dock handle

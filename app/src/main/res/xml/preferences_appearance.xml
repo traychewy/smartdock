@@ -45,6 +45,22 @@
             android:key="round_dock"
             android:title="@string/round_dock" />
 
+        <ListPreference
+            android:defaultValue="solid"
+            android:entries="@array/surface_style_names"
+            android:entryValues="@array/surface_style_values"
+            android:key="surface_style"
+            android:summary="%s"
+            android:title="@string/surface_style_title" />
+
+        <ListPreference
+            android:defaultValue="30"
+            android:entries="@array/surface_blur_radius_names"
+            android:entryValues="@array/surface_blur_radius_values"
+            android:key="surface_blur_radius"
+            android:summary="%s"
+            android:title="@string/surface_blur_radius_title" />
+
         <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="tint_indicators"
