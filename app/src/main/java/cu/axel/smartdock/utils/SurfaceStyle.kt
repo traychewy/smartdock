@@ -242,10 +242,14 @@ object SurfaceStyle {
         return null
     }
 
-    private fun crossWindowBlurEnabled(context: Context): Boolean = try {
-        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).isCrossWindowBlurEnabled
-    } catch (_: Throwable) {
-        false
+    private fun crossWindowBlurEnabled(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        return try {
+            (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+                .isCrossWindowBlurEnabled
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun isSamsung() = "samsung".equals(Build.MANUFACTURER, true) ||
