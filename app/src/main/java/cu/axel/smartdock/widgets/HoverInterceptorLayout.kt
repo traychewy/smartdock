@@ -42,7 +42,8 @@ class HoverInterceptorLayout(context: Context, attrs: AttributeSet?) : LinearLay
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        onUserInteraction?.invoke()
+        // A touch somewhere else on screen is not use of the dock.
+        if (ev.actionMasked != MotionEvent.ACTION_OUTSIDE) onUserInteraction?.invoke()
         return super.dispatchTouchEvent(ev)
     }
 

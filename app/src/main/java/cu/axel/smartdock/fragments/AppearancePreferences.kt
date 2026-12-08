@@ -27,10 +27,16 @@ import androidx.core.graphics.toColorInt
 import com.google.android.material.slider.LabelFormatter
 import cu.axel.smartdock.preferences.SliderPreference
 import cu.axel.smartdock.utils.DeviceUtils
+import cu.axel.smartdock.utils.SurfaceStyle
 
 class AppearancePreferences : PreferenceFragmentCompat() {
     private lateinit var mainColorPref: Preference
     override fun onCreatePreferences(arg0: Bundle?, arg1: String?) {
+        // The old "Round dock" switch became the "Dock shape" list: carry the
+        // choice over before the list would persist its own default.
+        val prefs = preferenceManager.sharedPreferences!!
+        if (!prefs.contains("dock_shape"))
+            prefs.edit { putString("dock_shape", SurfaceStyle.dockShape(prefs)) }
         setPreferencesFromResource(R.xml.preferences_appearance, arg1)
         mainColorPref = findPreference("theme_main_color")!!
         mainColorPref.setOnPreferenceClickListener {
@@ -41,6 +47,25 @@ class AppearancePreferences : PreferenceFragmentCompat() {
             mainColorPref.isVisible = newValue.toString() == "custom"
             true
         }
+        val cornerRadius = findPreference<SliderPreference>("corner_radius")!!
+        cornerRadius.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = cornerRadius.slider
+                slider.isTickVisible = false
+                slider.labelBehavior = LabelFormatter.LABEL_GONE
+                slider.stepSize = 1f
+                slider.valueFrom = 0f
+                slider.valueTo = SurfaceStyle.MAX_CORNER_DP.toFloat()
+                // Clamp first: a stored value outside the range crashes the slider.
+                slider.value = (cornerRadius.sharedPreferences!!.getString(cornerRadius.key, "20")!!
+                    .toIntOrNull() ?: 20).coerceIn(0, SurfaceStyle.MAX_CORNER_DP).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    cornerRadius.sharedPreferences!!.edit {
+                        putString(cornerRadius.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
         val dockAlpha = findPreference<SliderPreference>("dock_background_alpha")!!
         dockAlpha.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
             override fun onDialogShown() {

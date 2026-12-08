@@ -1,28 +1,30 @@
 package cu.axel.smartdock.utils
 
 /**
- * Drag-to-launch geometry: drag an app icon out of the dock and drop it on
- * the screen to open it in a window at that spot, the way the One UI / 12L
- * taskbar does.
+ * Drag-to-launch geometry: drag an app icon out of the dock or the app menu
+ * and drop it on the screen, the way the One UI taskbar works.
  *
  * Where the window lands:
  *  - dropped back on the dock (below the usable area) → cancelled;
- *  - dropped near a side/top edge or a corner → the matching snap zone
- *    (half / quarter), reusing [SnapZones] so drag-launch and window
- *    snapping tile identically;
- *  - anywhere else → a window of the requested size centered on the drop
- *    point, clamped so it stays fully inside the usable area.
+ *  - dropped in the band along the left, right, top or bottom edge →
+ *    split: the matching half of the screen;
+ *  - anywhere else (around the centre) → a floating window of the
+ *    requested size centred on the drop point, kept fully on screen.
  *
- * The bottom edge is not a drop zone on its own: the drag starts on the
- * dock, so "just above the dock" is where most drops naturally end and must
- * give a normal window, not a bottom half. The bottom corners still tile.
+ * The edge bands are a fraction of the screen ([EDGE_FRACTION]) with a
+ * minimum size, so they are easy to hit on a large screen. Near a corner the
+ * nearest edge wins (relative to each band's size), so corners split too
+ * instead of making quarter windows.
  *
  * Pure JVM, like [SnapZones]: no android.jar types, so it runs in plain
  * JUnit. The caller turns the [SnapZones.SnapRect] into a real Rect.
  */
 object DragLaunch {
 
-    /** Where a drop resolves to: the window bounds and the zone, if any. */
+    /** Share of the screen's width/height that counts as an edge band. */
+    const val EDGE_FRACTION = 0.12f
+
+    /** Where a drop resolves to: the window bounds and the half, if any. */
     data class Target(val bounds: SnapZones.SnapRect, val zone: SnapZones.SnapZone?)
 
     /**
@@ -34,8 +36,33 @@ object DragLaunch {
         threshold > 0 && downY - currentY >= threshold
 
     /**
+     * The half for a point at ([relX], [relY]) inside a [width] x [height]
+     * area, or null around the centre. A band is [EDGE_FRACTION] of the
+     * matching dimension, never smaller than [minBandPx].
+     */
+    fun edgeZoneFor(width: Int, height: Int, relX: Int, relY: Int, minBandPx: Int): SnapZones.SnapZone? {
+        if (width <= 0 || height <= 0) return null
+        val bandX = maxOf(minBandPx.toFloat(), width * EDGE_FRACTION)
+        val bandY = maxOf(minBandPx.toFloat(), height * EDGE_FRACTION)
+        if (bandX <= 0f || bandY <= 0f) return null
+        // Distance to each edge in "bands": <= 1 means inside that band.
+        val left = relX / bandX
+        val right = (width - relX) / bandX
+        val top = relY / bandY
+        val bottom = (height - relY) / bandY
+        val nearest = minOf(minOf(left, right), minOf(top, bottom))
+        if (nearest > 1f) return null
+        return when (nearest) {
+            left -> SnapZones.SnapZone.LEFT_HALF
+            right -> SnapZones.SnapZone.RIGHT_HALF
+            top -> SnapZones.SnapZone.TOP_HALF
+            else -> SnapZones.SnapZone.BOTTOM_HALF
+        }
+    }
+
+    /**
      * Resolve a drop at absolute ([x], [y]) against the usable area
-     * ([left], [top], [width] x [height], absolute coordinates). A window
+     * ([left], [top], [width] x [height], absolute coordinates). A floating
      * drop uses [windowWidth] x [windowHeight], shrunk to fit the area.
      * Returns null when the drop should launch nothing.
      */
@@ -43,7 +70,7 @@ object DragLaunch {
         left: Int, top: Int, width: Int, height: Int,
         x: Int, y: Int,
         windowWidth: Int, windowHeight: Int,
-        edgeThreshold: Int
+        minBandPx: Int
     ): Target? {
         if (width <= 0 || height <= 0) return null
         // Released over the dock (or off the bottom of the usable area):
@@ -52,10 +79,7 @@ object DragLaunch {
 
         val relX = (x - left).coerceIn(0, width)
         val relY = (y - top).coerceIn(0, height)
-        val zone = when (val raw = SnapZones.zoneFor(width, height, relX, relY, edgeThreshold)) {
-            SnapZones.SnapZone.BOTTOM_HALF -> null
-            else -> raw
-        }
+        val zone = edgeZoneFor(width, height, relX, relY, minBandPx)
         if (zone != null)
             return Target(SnapZones.boundsFor(zone, left, top, width, height), zone)
 

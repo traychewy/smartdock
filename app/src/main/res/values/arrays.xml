@@ -167,6 +167,28 @@
         <item>blur</item>
         <item>glass</item>
     </string-array>
+    <!-- Dock shape -->
+    <string-array name="dock_shape_names" translatable="false">
+        <item>@string/dock_shape_flat</item>
+        <item>@string/dock_shape_round</item>
+        <item>@string/dock_shape_tab</item>
+    </string-array>
+    <string-array name="dock_shape_values" translatable="false">
+        <item>flat</item>
+        <item>round</item>
+        <item>tab</item>
+    </string-array>
+    <!-- Blur engine -->
+    <string-array name="surface_blur_engine_names" translatable="false">
+        <item>@string/surface_blur_engine_auto</item>
+        <item>@string/surface_blur_engine_samsung</item>
+        <item>@string/surface_blur_engine_android</item>
+    </string-array>
+    <string-array name="surface_blur_engine_values" translatable="false">
+        <item>auto</item>
+        <item>samsung</item>
+        <item>android</item>
+    </string-array>
     <!-- Blur radius, dp -->
     <string-array name="surface_blur_radius_names" translatable="false">
         <item>@string/surface_blur_light</item>

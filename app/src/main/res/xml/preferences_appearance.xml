@@ -40,10 +40,19 @@
             android:key="dock_background_alpha"
             android:title="@string/dock_background_opacity" />
 
-        <SwitchPreferenceCompat
-            android:defaultValue="false"
-            android:key="round_dock"
-            android:title="@string/round_dock" />
+        <ListPreference
+            android:defaultValue="flat"
+            android:entries="@array/dock_shape_names"
+            android:entryValues="@array/dock_shape_values"
+            android:key="dock_shape"
+            android:summary="%s"
+            android:title="@string/dock_shape_title" />
+
+        <cu.axel.smartdock.preferences.SliderPreference
+            android:defaultValue="20"
+            android:key="corner_radius"
+            android:summary="@string/corner_radius_summary"
+            android:title="@string/corner_radius_title" />
 
         <ListPreference
             android:defaultValue="solid"
@@ -60,6 +69,14 @@
             android:key="surface_blur_radius"
             android:summary="%s"
             android:title="@string/surface_blur_radius_title" />
+
+        <ListPreference
+            android:defaultValue="auto"
+            android:entries="@array/surface_blur_engine_names"
+            android:entryValues="@array/surface_blur_engine_values"
+            android:key="surface_blur_engine"
+            android:summary="%s"
+            android:title="@string/surface_blur_engine_title" />
 
         <SwitchPreferenceCompat
             android:defaultValue="false"

@@ -11,6 +11,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.LabelFormatter
 import cu.axel.smartdock.R
 import cu.axel.smartdock.preferences.SliderPreference
+import cu.axel.smartdock.services.DockService
 import cu.axel.smartdock.utils.DockResize
 
 class DockPreferences : PreferenceFragmentCompat() {
@@ -37,6 +38,25 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.addOnChangeListener { _, value, _ ->
                     activationArea.sharedPreferences!!.edit {
                         putString(activationArea.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
+        val dockOffset = findPreference<SliderPreference>("dock_bottom_offset")!!
+        dockOffset.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = dockOffset.slider
+                slider.isTickVisible = false
+                slider.labelBehavior = LabelFormatter.LABEL_GONE
+                slider.stepSize = 1f
+                slider.valueFrom = 0f
+                slider.valueTo = DockService.MAX_DOCK_OFFSET_DP.toFloat()
+                // Clamp first: a stored value outside the range crashes the slider.
+                slider.value = (dockOffset.sharedPreferences!!.getString(dockOffset.key, "0")!!
+                    .toIntOrNull() ?: 0).coerceIn(0, DockService.MAX_DOCK_OFFSET_DP).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    dockOffset.sharedPreferences!!.edit {
+                        putString(dockOffset.key, value.toInt().toString())
                     }
                 }
             }

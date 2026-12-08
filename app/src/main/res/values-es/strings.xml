@@ -473,4 +473,19 @@
     <string name="surface_blur_light">Suave</string>
     <string name="surface_blur_medium">Media</string>
     <string name="surface_blur_strong">Fuerte</string>
+    <!-- Dock shape, corner radius, blur engine, dock offset, tap outside -->
+    <string name="dock_shape_title">Forma del dock</string>
+    <string name="dock_shape_flat">Plana</string>
+    <string name="dock_shape_round">Redondeada</string>
+    <string name="dock_shape_tab">Pestaña (esquinas abiertas)</string>
+    <string name="corner_radius_title">Radio de las esquinas</string>
+    <string name="corner_radius_summary">Redondeo de las esquinas del dock y del menú de apps</string>
+    <string name="surface_blur_engine_title">Motor de desenfoque</string>
+    <string name="surface_blur_engine_auto">Automático</string>
+    <string name="surface_blur_engine_samsung">Samsung One UI</string>
+    <string name="surface_blur_engine_android">Android</string>
+    <string name="dock_bottom_offset_title">Altura del dock sobre el borde inferior</string>
+    <string name="dock_bottom_offset_summary">Eleva el dock por encima del borde inferior de la pantalla</string>
+    <string name="collapse_on_outside_touch_title">Ocultar al tocar fuera</string>
+    <string name="collapse_on_outside_touch_summary">Tocar fuera del dock y del menú de apps los oculta</string>
 </resources>

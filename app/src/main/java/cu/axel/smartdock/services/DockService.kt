@@ -169,6 +169,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     OnAppClickListener, OnDockAppClickListener, OnNotificationClickListener {
 
     companion object {
+        /** Highest gap the dock can sit above the bottom edge, in dp. */
+        const val MAX_DOCK_OFFSET_DP = 120
+
+        /** How long two windows' copies of one outside touch may be apart. */
+        const val OUTSIDE_TOUCH_WINDOW_MS = 120L
         /**
          * Cap used when the running-apps limit is set to 0 (= no limit):
          * ActivityManager.getRunningTasks(0) is clamped to one task by the
@@ -265,6 +270,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     // own handler, because dockHandler is cleared wholesale on show/hide.
     private val collapseHandler = Handler(Looper.getMainLooper())
     private val collapseRunnable = Runnable { collapseDockIfIdle() }
+
+    // Tap-outside collapse: when the app menu last saw an outside touch, so
+    // the dock can tell a tap inside the menu (ignore) from one outside
+    // everything (collapse).
+    private var lastAppMenuOutsideAt = 0L
     // Labels of the deep shortcuts currently listed in the pin-shortcut
     // submenu; lets the click handler tell shortcut entries apart from
     // other Action items with the same icon.
@@ -664,7 +674,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             layoutParams.gravity = Gravity.BOTTOM or Gravity.START
             layoutParams.flags = (WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
-            layoutParams.y = Utils.dpToPx(context, 2) + dockHeight
+            layoutParams.y = Utils.dpToPx(context, 2) + dockReservedPx()
             val location = IntArray(2)
             anchor.getLocationOnScreen(location)
             layoutParams.x = location[0]
@@ -843,12 +853,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val displayId = dockDisplayId()
         val usable = snapUsableArea(displayId) ?: return null
         val standard = AppUtils.makeLaunchBounds(context, "standard", dockHeight, displayId)
-        val prefThreshold =
-            sharedPreferences.getString("snap_zone_threshold", "24")!!.toIntOrNull() ?: 24
-        val threshold = Utils.dpToPx(this, max(prefThreshold, dragEdgeMinDp))
+        // Edge bands are a share of the screen (DragLaunch.EDGE_FRACTION),
+        // never thinner than a fingertip.
+        val minBand = Utils.dpToPx(this, dragEdgeMinDp)
         val target = DragLaunch.targetFor(
             usable.left, usable.top, usable.width(), usable.height(),
-            rawX.toInt(), rawY.toInt(), standard.width(), standard.height(), threshold
+            rawX.toInt(), rawY.toInt(), standard.width(), standard.height(), minBand
         ) ?: return null
         return displayId to target
     }
@@ -1025,18 +1035,74 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         SurfaceStyle.apply(
             context, sharedPreferences, dockLayout,
             getMainColors(sharedPreferences, this)[0],
-            round = sharedPreferences.getBoolean("round_dock", false),
-            alphaOverride = alphaOverride
+            SurfaceStyle.dockShape(sharedPreferences),
+            SurfaceStyle.cornerRadiusPx(context, sharedPreferences),
+            dockHeight, alphaOverride
         )
     }
 
     private fun applyAppMenuSurface() {
         val menu = appMenu ?: return
+        val fullscreen = sharedPreferences.getBoolean("app_menu_fullscreen", false)
         SurfaceStyle.apply(
             context, sharedPreferences, menu,
             getMainColors(sharedPreferences, this)[0],
-            round = !sharedPreferences.getBoolean("app_menu_fullscreen", false)
+            if (fullscreen) SurfaceStyle.SHAPE_FLAT else SurfaceStyle.SHAPE_ROUND,
+            SurfaceStyle.cornerRadiusPx(context, sharedPreferences), 0
         )
+    }
+
+    /** Plain (solid-style) app menu background, before the theme tint. */
+    private fun appMenuSolidShape() = SurfaceStyle.solidShape(
+        if (sharedPreferences.getBoolean("app_menu_fullscreen", false)) SurfaceStyle.SHAPE_FLAT
+        else SurfaceStyle.SHAPE_ROUND,
+        SurfaceStyle.cornerRadiusPx(context, sharedPreferences), 0
+    )
+
+    // ---- Dock vertical position ----
+
+    /** Gap between the dock and the bottom of the screen while it is shown. */
+    private fun dockOffsetPx(): Int = Utils.dpToPx(
+        context,
+        (sharedPreferences.getString("dock_bottom_offset", "0")!!.toIntOrNull() ?: 0)
+            .coerceIn(0, MAX_DOCK_OFFSET_DP)
+    )
+
+    /** Screen height taken by the dock: windows tile above this. */
+    private fun dockReservedPx(): Int = dockHeight + dockOffsetPx()
+
+    private fun applyDockOffset() {
+        if (!::dockLayoutParams.isInitialized || dock == null) return
+        // Collapsed, the window is the activation strip: keep it on the edge.
+        val y = if (::dockLayout.isInitialized && dockLayout.isVisible) dockOffsetPx() else 0
+        if (dockLayoutParams.y != y) {
+            dockLayoutParams.y = y
+            try {
+                windowManager.updateViewLayout(dock, dockLayoutParams)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // ---- Tap outside to collapse ----
+
+    private fun onDockOutsideTouch() {
+        if (!sharedPreferences.getBoolean("collapse_on_outside_touch", true)) return
+        if (!::dockLayout.isInitialized || !dockLayout.isVisible || dragActive || dockResizing) return
+        val touchedAt = SystemClock.elapsedRealtime()
+        // The app menu gets its own copy of the same touch; wait a moment so
+        // we know whether the touch landed inside it.
+        collapseHandler.postDelayed({
+            if (appMenuVisible) {
+                // No outside event on the menu = the touch was in the menu.
+                if (lastAppMenuOutsideAt < touchedAt - OUTSIDE_TOUCH_WINDOW_MS) return@postDelayed
+                hideAppMenu()
+            }
+            // Panels with their own outside handling close themselves; the
+            // dock stays while one of them is still up.
+            if (quickSettingsPanelVisible || powerMenuVisible) return@postDelayed
+            if (isPinned) unpinDock() else hideDock(0)
+        }, OUTSIDE_TOUCH_WINDOW_MS)
     }
 
     // Pinned deep shortcuts carry no component and no running task; when the
@@ -1575,8 +1641,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val statusBar = DeviceUtils.getStatusBarHeight(this)
         val navHeight = DeviceUtils.getNavBarHeight(this)
         val usableHeight = if (DeviceUtils.shouldApplyNavbarFix())
-            displayBounds.height() - max(dockHeight, navHeight) - statusBar
-        else displayBounds.height() - dockHeight - statusBar
+            displayBounds.height() - max(dockReservedPx(), navHeight) - statusBar
+        else displayBounds.height() - dockReservedPx() - statusBar
         return Rect(
             displayBounds.left, displayBounds.top + statusBar,
             displayBounds.left + displayBounds.width(),
@@ -1713,8 +1779,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         dock!!.isVisible = !keyguardManager.isKeyguardLocked
         dockHandle!!.visibility = View.GONE
 
-        if (dockLayoutParams.height != dockHeight) {
+        if (dockLayoutParams.height != dockHeight || dockLayoutParams.y != dockOffsetPx()) {
             dockLayoutParams.height = dockHeight
+            dockLayoutParams.y = dockOffsetPx()
             windowManager.updateViewLayout(dock, dockLayoutParams)
         }
 
@@ -1758,6 +1825,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                             val height =
                                 sharedPreferences.getString("dock_activation_area", "10")!!.toInt()
                             dockLayoutParams.height = Utils.dpToPx(context, height)
+                            dockLayoutParams.y = 0
                             windowManager.updateViewLayout(dock, dockLayoutParams)
                         } else {
                             dock!!.visibility = View.GONE
@@ -1951,7 +2019,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val deviceHeight = DeviceUtils.getDisplayBounds(context, displayId).height()
         val margins = Utils.dpToPx(context, 2)
         val statusBarHeight = DeviceUtils.getStatusBarHeight(context)
-        val usableHeight = deviceHeight - dockHeight - statusBarHeight - margins
+        val usableHeight = deviceHeight - dockReservedPx() - statusBarHeight - margins
         if (sharedPreferences.getBoolean("app_menu_fullscreen", false)) {
             layoutParams =
                 Utils.makeWindowParams(
@@ -1960,7 +2028,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     context,
                     preferSecondaryDisplay
                 )
-            layoutParams.y = dockHeight
+            layoutParams.y = dockReservedPx()
             if (sharedPreferences.getInt("dock_layout", -1) != 0) {
                 val padding = Utils.dpToPx(context, 24)
                 appMenu!!.setPadding(padding, padding, padding, padding)
@@ -1972,7 +2040,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 appsGv.layoutManager = GridLayoutManager(context, 5)
                 favoritesGv.layoutManager = GridLayoutManager(context, 5)
             }
-            appMenu!!.setBackgroundResource(R.drawable.rect)
+            SurfaceStyle.clear(appMenu!!)
+            appMenu!!.background = appMenuSolidShape()
         } else {
             val width = Utils.dpToPx(
                 context,
@@ -1987,7 +2056,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 context, preferSecondaryDisplay
             )
             layoutParams.x = margins
-            layoutParams.y = margins + dockHeight
+            layoutParams.y = margins + dockReservedPx()
             appsGv.layoutManager = GridLayoutManager(
                 context,
                 sharedPreferences.getString("num_columns", "5")!!.toInt()
@@ -2000,7 +2069,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             appMenu!!.setPadding(padding, padding, padding, padding)
             searchEntry.gravity = Gravity.START
             searchLayout.gravity = Gravity.START
-            appMenu!!.setBackgroundResource(R.drawable.round_rect)
+            SurfaceStyle.clear(appMenu!!)
+            appMenu!!.background = appMenuSolidShape()
         }
         layoutParams.flags = (WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
@@ -2191,8 +2261,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val statusBar = DeviceUtils.getStatusBarHeight(this)
         val navHeight = DeviceUtils.getNavBarHeight(this)
         val usableHeight = if (DeviceUtils.shouldApplyNavbarFix())
-            displayBounds.height() - max(dockHeight, navHeight) - statusBar
-        else displayBounds.height() - dockHeight - statusBar
+            displayBounds.height() - max(dockReservedPx(), navHeight) - statusBar
+        else displayBounds.height() - dockReservedPx() - statusBar
         val bounds = WindowPresets.toBounds(
             displayBounds.left, displayBounds.width(),
             displayBounds.top + statusBar, usableHeight, percents
@@ -2237,7 +2307,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         val displayId = AppUtils.resolveDisplayId(this, task.displayId)
         val displayBounds = DeviceUtils.getDisplayBounds(this, displayId)
-        val dock = dockHeight
+        val dock = dockReservedPx()
         val statusBar = DeviceUtils.getStatusBarHeight(this)
         val navHeight = DeviceUtils.getNavBarHeight(this)
         val usableHeight = if (DeviceUtils.shouldApplyNavbarFix())
@@ -2412,7 +2482,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         layoutParams.gravity = Gravity.BOTTOM or Gravity.START
         layoutParams.flags =
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        layoutParams.y = Utils.dpToPx(context, 2) + dockHeight
+        layoutParams.y = Utils.dpToPx(context, 2) + dockReservedPx()
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
         layoutParams.x = location[0]
@@ -2781,8 +2851,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateActivationMethod()
         } else if (preference == "handle_opacity")
             dockHandle!!.alpha = sharedPreferences.getString("handle_opacity", "0.5")!!.toFloat()
-        else if (preference == "dock_height")
+        else if (preference == "dock_height") {
             updateDockHeight()
+            // The tab shape's flare depends on the dock's height.
+            updateDockShape()
+        }
         else if (preference == "dock_width") {
             if (!dockResizing) applyDockWidth()
         } else if (preference == "dock_edge_resize")
@@ -2791,6 +2864,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             scheduleDockCollapse()
         else if (preference.startsWith("surface_"))
             applyTheme()
+        else if (preference == "dock_shape" || preference == "corner_radius") {
+            updateDockShape()
+            applyTheme()
+        } else if (preference == "dock_bottom_offset")
+            applyDockOffset()
         else if (preference == "handle_position")
             updateHandlePosition()
         else if (preference.startsWith("show_battery_level"))
@@ -2938,13 +3016,25 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             hideAppMenu()
     }
 
+    private var dockBasePaddingStart = -1
+    private var dockBasePaddingEnd = -1
+
     private fun updateDockShape() {
-        dockLayout.setBackgroundResource(
-            if (sharedPreferences.getBoolean(
-                    "round_dock",
-                    false
-                )
-            ) R.drawable.round_rect else R.drawable.rect
+        val shape = SurfaceStyle.dockShape(sharedPreferences)
+        val corner = SurfaceStyle.cornerRadiusPx(context, sharedPreferences)
+        SurfaceStyle.clear(dockLayout)
+        dockLayout.background = SurfaceStyle.solidShape(shape, corner, dockHeight)
+        // The tab's flared corners take room on each side: keep the dock's
+        // content inside the body.
+        if (dockBasePaddingStart < 0) {
+            dockBasePaddingStart = dockLayout.paddingStart
+            dockBasePaddingEnd = dockLayout.paddingEnd
+        }
+        val flare = if (shape == SurfaceStyle.SHAPE_TAB)
+            SurfaceStyle.tabFlarePx(corner, dockHeight) else 0
+        dockLayout.setPaddingRelative(
+            dockBasePaddingStart + flare, dockLayout.paddingTop,
+            dockBasePaddingEnd + flare, dockLayout.paddingBottom
         )
         updateDockBackgroundColor()
     }
@@ -3059,7 +3149,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             val layoutParams = Utils.makeWindowParams(-2, -2, context, preferSecondaryDisplay)
             ColorUtils.applyMainColor(context, sharedPreferences, view)
             layoutParams.gravity = Gravity.BOTTOM or Gravity.END
-            layoutParams.y = Utils.dpToPx(context, 2) + dockHeight
+            layoutParams.y = Utils.dpToPx(context, 2) + dockReservedPx()
             layoutParams.x = Utils.dpToPx(context, 2)
             layoutParams.flags = (WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
@@ -3109,7 +3199,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         )
         layoutParams.flags =
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        layoutParams.y = Utils.dpToPx(context, 2) + dockHeight
+        layoutParams.y = Utils.dpToPx(context, 2) + dockReservedPx()
         layoutParams.x = Utils.dpToPx(context, 2)
         layoutParams.gravity = Gravity.BOTTOM or Gravity.END
         quickSettingsPanel =
@@ -3390,10 +3480,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         if (SurfaceStyle.style(sharedPreferences) == SurfaceStyle.SOLID) {
             // Coming back from blur/glass: give the menu its plain shape
             // again before tinting it (the tint flattens a layered surface).
-            appMenu!!.setBackgroundResource(
-                if (sharedPreferences.getBoolean("app_menu_fullscreen", false)) R.drawable.rect
-                else R.drawable.round_rect
-            )
+            SurfaceStyle.clear(appMenu!!)
+            appMenu!!.background = appMenuSolidShape()
             ColorUtils.applyMainColor(context, sharedPreferences, appMenu!!)
         } else if (appMenuVisible) applyAppMenuSurface()
         ColorUtils.applySecondaryColor(context, sharedPreferences, searchEntry)
@@ -3540,11 +3628,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             return
         }
         // Coming back from blur/glass: restore the plain shape first.
-        if (dockLayout.background is LayerDrawable)
-            dockLayout.setBackgroundResource(
-                if (sharedPreferences.getBoolean("round_dock", false)) R.drawable.round_rect
-                else R.drawable.rect
+        if (dockLayout.background is LayerDrawable || dockLayout.background == null) {
+            SurfaceStyle.clear(dockLayout)
+            dockLayout.background = SurfaceStyle.solidShape(
+                SurfaceStyle.dockShape(sharedPreferences),
+                SurfaceStyle.cornerRadiusPx(context, sharedPreferences), dockHeight
             )
+        }
         ColorUtils.applyMainColor(context, sharedPreferences, dockLayout)
         if (sharedPreferences.getBoolean("override_dock_background_alpha", false))
             applyDockAlpha()
@@ -3560,6 +3650,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     override fun onTouch(view: View, motionEvent: MotionEvent): Boolean {
+        if (motionEvent.action == MotionEvent.ACTION_OUTSIDE) {
+            if (view === dock) onDockOutsideTouch()
+            return false
+        }
         gestureDetector.onTouchEvent(motionEvent)
         return false
     }
@@ -3755,6 +3849,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.START
         applyDockWidth(update = false)
+        dockLayoutParams.flags =
+            dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         dock!!.edgeGripPx = Utils.dpToPx(context, DockResize.GRIP_DP)
         dock!!.edgeResizeListener = dockEdgeResizeListener
         dock!!.onUserInteraction = { scheduleDockCollapse() }
@@ -3859,10 +3955,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         //TODO: Filter app button menu click only
         appMenu!!.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_OUTSIDE
-                && (event.y < appMenu!!.measuredHeight || event.x > appMenu!!.measuredWidth)
-            ) {
-                hideAppMenu()
+            if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                lastAppMenuOutsideAt = SystemClock.elapsedRealtime()
+                if (event.y < appMenu!!.measuredHeight || event.x > appMenu!!.measuredWidth)
+                    hideAppMenu()
             }
             false
         }

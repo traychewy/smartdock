@@ -476,4 +476,19 @@
     <string name="surface_blur_light">ਹਲਕਾ</string>
     <string name="surface_blur_medium">ਦਰਮਿਆਨਾ</string>
     <string name="surface_blur_strong">ਤੇਜ਼</string>
+    <!-- Dock shape, corner radius, blur engine, dock offset, tap outside -->
+    <string name="dock_shape_title">ਡੌਕ ਦੀ ਸ਼ਕਲ</string>
+    <string name="dock_shape_flat">ਸਮਤਲ</string>
+    <string name="dock_shape_round">ਗੋਲ</string>
+    <string name="dock_shape_tab">ਟੈਬ (ਫੈਲੇ ਕੋਨੇ)</string>
+    <string name="corner_radius_title">ਕੋਨਿਆਂ ਦੀ ਗੋਲਾਈ</string>
+    <string name="corner_radius_summary">ਡੌਕ ਅਤੇ ਐਪ ਮੀਨੂ ਦੇ ਕੋਨਿਆਂ ਦੀ ਗੋਲਾਈ</string>
+    <string name="surface_blur_engine_title">ਧੁੰਦਲਾ ਕਰਨ ਵਾਲਾ ਇੰਜਣ</string>
+    <string name="surface_blur_engine_auto">ਆਪਣੇ ਆਪ</string>
+    <string name="surface_blur_engine_samsung">Samsung One UI</string>
+    <string name="surface_blur_engine_android">Android</string>
+    <string name="dock_bottom_offset_title">ਹੇਠਲੇ ਕਿਨਾਰੇ ਤੋਂ ਡੌਕ ਦੀ ਉਚਾਈ</string>
+    <string name="dock_bottom_offset_summary">ਡੌਕ ਨੂੰ ਸਕਰੀਨ ਦੇ ਹੇਠਲੇ ਕਿਨਾਰੇ ਤੋਂ ਉੱਪਰ ਚੁੱਕੋ</string>
+    <string name="collapse_on_outside_touch_title">ਬਾਹਰ ਟੈਪ ਕਰਨ ਤੇ ਲੁਕਾਓ</string>
+    <string name="collapse_on_outside_touch_summary">ਡੌਕ ਅਤੇ ਐਪ ਮੀਨੂ ਤੋਂ ਬਾਹਰ ਕਿਤੇ ਵੀ ਟੈਪ ਕਰਨ ਨਾਲ ਉਹ ਲੁਕ ਜਾਂਦੇ ਹਨ</string>
 </resources>

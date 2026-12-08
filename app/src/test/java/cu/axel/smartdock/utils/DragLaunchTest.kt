@@ -2,22 +2,22 @@ package cu.axel.smartdock.utils
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Unit tests for drag-to-launch geometry: when a drag starts, where a drop
- * lands (free window / snap zone / cancelled) and the clamping that keeps a
- * dropped window on screen.
+ * lands (split half / floating window / cancelled) and the clamping that
+ * keeps a floating window on screen.
  *
- * Usable area in these tests: left 0, top 50 (status bar), 1000 x 700, so
- * the dock starts at y = 750.
+ * Usable area: left 0, top 50 (status bar), 1000 x 700, so the dock starts
+ * at y = 750. With EDGE_FRACTION 0.12 the bands are 120 px wide (left /
+ * right) and 84 px tall (top / bottom); the 48 px minimum doesn't kick in.
  */
 class DragLaunchTest {
-    private fun target(x: Int, y: Int, w: Int = 400, h: Int = 300, threshold: Int = 48) =
-        DragLaunch.targetFor(0, 50, 1000, 700, x, y, w, h, threshold)
+    private fun target(x: Int, y: Int, w: Int = 400, h: Int = 300, minBand: Int = 48) =
+        DragLaunch.targetFor(0, 50, 1000, 700, x, y, w, h, minBand)
 
     // --- drag start ---
 
@@ -42,26 +42,20 @@ class DragLaunchTest {
         assertNull(DragLaunch.targetFor(0, 0, 0, 700, 10, 10, 400, 300, 48))
     }
 
-    // --- free window ---
+    // --- floating window around the centre ---
 
-    @Test fun middleDropCentersWindowOnPoint() {
+    @Test fun centreDropFloatsCenteredOnPoint() {
         val t = target(500, 400)!!
         assertNull(t.zone)
         assertEquals(SnapZones.SnapRect(300, 250, 700, 550), t.bounds)
     }
 
-    @Test fun windowIsClampedInsideUsableArea() {
-        // Near (but not inside) the left edge zone: the window would hang
-        // off the left side, so it is pushed back in.
-        val t = target(100, 400)!!
+    @Test fun floatingWindowIsClampedOnScreen() {
+        // Just outside the left band (120 px): floats, pushed back in.
+        val t = target(130, 400)!!
         assertNull(t.zone)
         assertEquals(0, t.bounds.left)
         assertEquals(400, t.bounds.right)
-        // Just above the dock: pushed up so the bottom sits on the dock.
-        val b = target(500, 740)!!
-        assertNull(b.zone)
-        assertEquals(750, b.bounds.bottom)
-        assertEquals(450, b.bounds.top)
     }
 
     @Test fun oversizedWindowShrinksToArea() {
@@ -69,37 +63,45 @@ class DragLaunchTest {
         assertEquals(SnapZones.SnapRect(0, 50, 1000, 750), t.bounds)
     }
 
-    @Test fun bottomEdgeIsNotAZone() {
-        // Inside the bottom threshold but away from the corners.
-        val t = target(500, 730)!!
-        assertNull(t.zone)
-    }
+    // --- split halves on all four edges ---
 
-    // --- zones ---
-
-    @Test fun sideEdgesTileHalves() {
-        val l = target(10, 400)!!
+    @Test fun leftAndRightEdgesSplit() {
+        val l = target(100, 400)!!
         assertEquals(SnapZones.SnapZone.LEFT_HALF, l.zone)
         assertEquals(SnapZones.SnapRect(0, 50, 500, 750), l.bounds)
-        val r = target(995, 400)!!
+        val r = target(900, 400)!!
         assertEquals(SnapZones.SnapZone.RIGHT_HALF, r.zone)
         assertEquals(SnapZones.SnapRect(500, 50, 1000, 750), r.bounds)
     }
 
-    @Test fun topEdgeTilesTopHalf() {
-        val t = target(500, 60)!!
+    @Test fun topAndBottomEdgesSplit() {
+        val t = target(500, 120)!!
         assertEquals(SnapZones.SnapZone.TOP_HALF, t.zone)
+        assertEquals(SnapZones.SnapRect(0, 50, 1000, 400), t.bounds)
+        // Just above the dock is the bottom band now.
+        val b = target(500, 700)!!
+        assertEquals(SnapZones.SnapZone.BOTTOM_HALF, b.zone)
+        assertEquals(SnapZones.SnapRect(0, 400, 1000, 750), b.bounds)
     }
 
-    @Test fun cornersTileQuadrants() {
-        assertEquals(SnapZones.SnapZone.QUADRANT_TL, target(5, 55)!!.zone)
-        assertEquals(SnapZones.SnapZone.QUADRANT_BR, target(995, 745)!!.zone)
+    @Test fun cornersPickTheNearestEdgeNotAQuarter() {
+        // 10 px from the left (0.08 band) vs 30 px from the top (0.36 band).
+        assertEquals(SnapZones.SnapZone.LEFT_HALF, target(10, 80)!!.zone)
+        // 60 px from the left (0.5 band) vs 5 px from the top (0.06 band).
+        assertEquals(SnapZones.SnapZone.TOP_HALF, target(60, 55)!!.zone)
+        assertEquals(SnapZones.SnapZone.BOTTOM_HALF, target(990, 748)!!.zone)
     }
 
-    @Test fun pointOutsideAreaIsClampedBeforeClassifying() {
-        // A drop over the status bar counts as the top edge, not a cancel.
-        val t = target(500, 10)
-        assertNotNull(t)
-        assertEquals(SnapZones.SnapZone.TOP_HALF, t!!.zone)
+    @Test fun pointOverStatusBarCountsAsTopEdge() {
+        assertEquals(SnapZones.SnapZone.TOP_HALF, target(500, 10)!!.zone)
+    }
+
+    @Test fun minimumBandAppliesOnSmallAreas() {
+        // 200 x 200 area: 12 % would be 24 px; the 48 px minimum wins.
+        assertEquals(
+            SnapZones.SnapZone.LEFT_HALF,
+            DragLaunch.edgeZoneFor(200, 200, 40, 100, 48)
+        )
+        assertNull(DragLaunch.edgeZoneFor(200, 200, 100, 100, 48))
     }
 }

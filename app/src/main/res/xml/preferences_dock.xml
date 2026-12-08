@@ -57,6 +57,18 @@
             android:summary="@string/dock_width_summary"
             android:title="@string/dock_width_title" />
 
+        <cu.axel.smartdock.preferences.SliderPreference
+            android:defaultValue="0"
+            android:key="dock_bottom_offset"
+            android:summary="@string/dock_bottom_offset_summary"
+            android:title="@string/dock_bottom_offset_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="collapse_on_outside_touch"
+            android:summary="@string/collapse_on_outside_touch_summary"
+            android:title="@string/collapse_on_outside_touch_title" />
+
         <SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="dock_edge_resize"

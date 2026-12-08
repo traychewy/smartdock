@@ -475,4 +475,19 @@
     <string name="surface_blur_light">轻</string>
     <string name="surface_blur_medium">中</string>
     <string name="surface_blur_strong">强</string>
+    <!-- Dock shape, corner radius, blur engine, dock offset, tap outside -->
+    <string name="dock_shape_title">程序坞形状</string>
+    <string name="dock_shape_flat">平直</string>
+    <string name="dock_shape_round">圆角</string>
+    <string name="dock_shape_tab">标签（外展圆角）</string>
+    <string name="corner_radius_title">圆角半径</string>
+    <string name="corner_radius_summary">程序坞和应用菜单的圆角大小</string>
+    <string name="surface_blur_engine_title">模糊引擎</string>
+    <string name="surface_blur_engine_auto">自动</string>
+    <string name="surface_blur_engine_samsung">Samsung One UI</string>
+    <string name="surface_blur_engine_android">Android</string>
+    <string name="dock_bottom_offset_title">程序坞距底部高度</string>
+    <string name="dock_bottom_offset_summary">将程序坞抬高到屏幕底部边缘之上</string>
+    <string name="collapse_on_outside_touch_title">点击外部时收起</string>
+    <string name="collapse_on_outside_touch_summary">点击程序坞和应用菜单以外的任意位置即可将其隐藏</string>
 </resources>

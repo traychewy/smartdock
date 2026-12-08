@@ -476,4 +476,19 @@
     <string name="surface_blur_light">Light</string>
     <string name="surface_blur_medium">Medium</string>
     <string name="surface_blur_strong">Strong</string>
+    <!-- Dock shape, corner radius, blur engine, dock offset, tap outside -->
+    <string name="dock_shape_title">Dock shape</string>
+    <string name="dock_shape_flat">Flat</string>
+    <string name="dock_shape_round">Rounded</string>
+    <string name="dock_shape_tab">Tab (flared corners)</string>
+    <string name="corner_radius_title">Corner radius</string>
+    <string name="corner_radius_summary">Roundness of the dock and the app menu corners</string>
+    <string name="surface_blur_engine_title">Blur engine</string>
+    <string name="surface_blur_engine_auto">Automatic</string>
+    <string name="surface_blur_engine_samsung">Samsung One UI</string>
+    <string name="surface_blur_engine_android">Android</string>
+    <string name="dock_bottom_offset_title">Dock height from the bottom</string>
+    <string name="dock_bottom_offset_summary">Raise the dock above the bottom edge of the screen</string>
+    <string name="collapse_on_outside_touch_title">Collapse when tapping outside</string>
+    <string name="collapse_on_outside_touch_summary">Tapping anywhere outside the dock and the app menu hides them</string>
 </resources>

@@ -47,6 +47,10 @@ object DiagnosticsBuilder {
         sb.appendLine("WRITE_SECURE_SETTINGS:  ${DeviceUtils.hasWriteSettingsPermission(context)}")
         sb.appendLine()
 
+        sb.appendLine("== Blur ==")
+        sb.appendLine("Status: ${SurfaceStyle.status}")
+        sb.appendLine()
+
         sb.appendLine("== Displays ==")
         val displays = DeviceUtils.getDisplays(context)
         if (displays.isEmpty()) sb.appendLine("  (none)")
