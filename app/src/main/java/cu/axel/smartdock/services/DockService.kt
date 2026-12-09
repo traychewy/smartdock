@@ -1317,7 +1317,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     )
 
     private fun pillColor(): Int {
-        val rgb = ColorUtils.toColor(sharedPreferences.getString("pill_color", "#FFFFFF"))
+        val rgb = ColorUtils.toColor(sharedPreferences.getString("pill_color", "#FFFFFF") ?: "#FFFFFF")
         val alpha = sharedPreferences.getInt("pill_alpha", 230).coerceIn(0, 255)
         return (rgb and 0x00FFFFFF) or (alpha shl 24)
     }
