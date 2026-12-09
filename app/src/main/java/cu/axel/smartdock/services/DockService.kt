@@ -1245,6 +1245,17 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     // ---- Handle line ----
 
+    /**
+     * Bring the collapsed dock back from a swipe up or a tap on the bottom
+     * strip, with a light haptic tick like the One UI taskbar. Uses the
+     * view's feedback, so it follows the system "touch interactions"
+     * vibration setting.
+     */
+    private fun summonDock() {
+        dock?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        showDock()
+    }
+
     private fun showHandleLine() = sharedPreferences.getBoolean("show_handle_line", true) &&
             sharedPreferences.getString("activation_method", "swipe") == "swipe"
 
@@ -4077,7 +4088,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 MotionEvent.ACTION_UP -> {
                     val slop = ViewConfiguration.get(context).scaledTouchSlop
                     if (hypot(motionEvent.rawX - collapsedDownX, motionEvent.rawY - collapsedDownY) < slop)
-                        showDock()
+                        summonDock()
                 }
             }
             return true
@@ -4203,7 +4214,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     // hint dialog ("Swiping up from the bottom of the
                     // screen"), but it was never implemented: only the
                     // pointer's hover could reveal the hidden dock (#264).
-                    if (dockLayout.isGone) showDock()
+                    if (dockLayout.isGone) summonDock()
                 }
                 return true
             }
