@@ -61,6 +61,39 @@ object DragLaunch {
     }
 
     /**
+     * Split-screen drop: the half a drop at absolute ([x], [y]) asks for
+     * when it lands within [bandPx] of an edge of the display ([displayWidth]
+     * x [displayHeight], origin 0,0) — the "very edge", a thin band right
+     * against the screen's border — or null anywhere else. Near a corner
+     * the closer edge wins. The bottom band stops at the dock: drops there
+     * cancel, so only [bottomLimit] (the dock's top) and below are excluded.
+     */
+    fun veryEdgeFor(
+        displayWidth: Int, displayHeight: Int, x: Int, y: Int, bandPx: Int, bottomLimit: Int
+    ): SnapZones.SnapZone? {
+        if (displayWidth <= 0 || displayHeight <= 0 || bandPx <= 0) return null
+        if (y >= bottomLimit) return null
+        val left = x
+        val right = displayWidth - x
+        val top = y
+        val bottom = bottomLimit - y
+        val nearest = minOf(minOf(left, right), minOf(top, bottom))
+        if (nearest > bandPx) return null
+        return when (nearest) {
+            left -> SnapZones.SnapZone.LEFT_HALF
+            right -> SnapZones.SnapZone.RIGHT_HALF
+            top -> SnapZones.SnapZone.TOP_HALF
+            else -> SnapZones.SnapZone.BOTTOM_HALF
+        }
+    }
+
+    /** One UI split side for an edge: 0 = left / top, 1 = right / bottom. */
+    fun splitPositionFor(zone: SnapZones.SnapZone): Int = when (zone) {
+        SnapZones.SnapZone.LEFT_HALF, SnapZones.SnapZone.TOP_HALF -> 0
+        else -> 1
+    }
+
+    /**
      * Resolve a drop at absolute ([x], [y]) against the usable area
      * ([left], [top], [width] x [height], absolute coordinates). A floating
      * drop uses [windowWidth] x [windowHeight], shrunk to fit the area.

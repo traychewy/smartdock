@@ -491,4 +491,14 @@
     <string name="dock_bottom_offset_summary">將 Dock 升高至螢幕底部邊緣之上</string>
     <string name="collapse_on_outside_touch_title">輕按外部時收起</string>
     <string name="collapse_on_outside_touch_summary">輕按 Dock 及應用程式選單以外的任何位置即可將其隱藏</string>
+    <!-- Split screen, tiling strip, handle line, separate apps button -->
+    <string name="split_on_edge_drop_title">拖到最邊緣時分割畫面</string>
+    <string name="split_on_edge_drop_summary">將應用程式拖到螢幕最邊緣放開，即可與前景應用程式一起在 One UI 分割畫面中開啟。需要 Shizuku。</string>
+    <string name="tile_popups_title">平鋪彈出式視窗</string>
+    <string name="tile_popups_summary">拖到其他位置放開的應用程式會以彈出式視窗開啟，並排排列在可左右捲動的長條上。調整彈出式視窗大小即可拉闊其所在欄。需要 Shizuku。</string>
+    <string name="show_handle_line_title">顯示工作列手柄</string>
+    <string name="show_handle_line_summary">Dock 隱藏時在螢幕底部顯示一條線：輕按或向上滑動即可叫出 Dock</string>
+    <string name="separate_apps_button_title">獨立的應用程式按鈕</string>
+    <string name="separate_apps_button_summary">將應用程式選單按鈕顯示為 Dock 旁獨立的圓形按鈕，類似 One UI 9.5 工作列</string>
+    <string name="split_needs_partner">請先開啟另一個應用程式再分割畫面</string>
 </resources>

@@ -491,4 +491,14 @@
     <string name="dock_bottom_offset_summary">Raise the dock above the bottom edge of the screen</string>
     <string name="collapse_on_outside_touch_title">Collapse when tapping outside</string>
     <string name="collapse_on_outside_touch_summary">Tapping anywhere outside the dock and the app menu hides them</string>
+    <!-- Split screen, tiling strip, handle line, separate apps button -->
+    <string name="split_on_edge_drop_title">Split screen at the very edge</string>
+    <string name="split_on_edge_drop_summary">Dropping an app right at the edge of the screen opens it in One UI split screen next to the app in front. Needs Shizuku.</string>
+    <string name="tile_popups_title">Tile pop-up windows</string>
+    <string name="tile_popups_summary">Apps dropped anywhere else open as pop-ups lined up side by side on a strip you scroll sideways. Resize a pop-up to stretch its column. Needs Shizuku.</string>
+    <string name="show_handle_line_title">Show the taskbar handle</string>
+    <string name="show_handle_line_summary">A line at the bottom of the screen while the dock is hidden: tap it or swipe up on it to bring the dock back</string>
+    <string name="separate_apps_button_title">Separate apps button</string>
+    <string name="separate_apps_button_summary">Show the app menu button as its own round button next to the dock, like the One UI 9.5 taskbar</string>
+    <string name="split_needs_partner">Open another app first to split the screen with it</string>
 </resources>

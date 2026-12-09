@@ -33,6 +33,7 @@ import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbManager
 import android.media.AudioManager
@@ -130,6 +131,13 @@ import cu.axel.smartdock.utils.SnapZones
 import cu.axel.smartdock.utils.DragLaunch
 import cu.axel.smartdock.utils.DockResize
 import cu.axel.smartdock.utils.SurfaceStyle
+import cu.axel.smartdock.utils.SplitScreen
+import cu.axel.smartdock.utils.StripTiler
+import cu.axel.smartdock.widgets.StripScrollbar
+import java.util.concurrent.Executors
+import android.graphics.Color
+import android.view.ViewConfiguration
+import kotlin.math.hypot
 import cu.axel.smartdock.utils.CrashLog
 import cu.axel.smartdock.utils.DockServiceState
 import cu.axel.smartdock.utils.UpdateChecker
@@ -171,6 +179,20 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     companion object {
         /** Highest gap the dock can sit above the bottom edge, in dp. */
         const val MAX_DOCK_OFFSET_DP = 120
+
+        /** Width of the "very edge" band that asks for split screen. */
+        const val SPLIT_EDGE_DP = 28
+
+        /** Gap between the separate apps button and the dock. */
+        const val ORB_GAP_DP = 10
+
+        /** Collapsed strip height when the handle line shows. */
+        const val HANDLE_STRIP_DP = 16
+        const val HANDLE_WIDTH_DP = 120
+
+        /** Split screen: wait for the dropped app's task, then let it settle. */
+        const val SPLIT_WAIT_MS = 4000L
+        const val SPLIT_SETTLE_MS = 350L
 
         /** How long two windows' copies of one outside touch may be apart. */
         const val OUTSIDE_TOUCH_WINDOW_MS = 120L
@@ -275,6 +297,24 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     // the dock can tell a tap inside the menu (ignore) from one outside
     // everything (collapse).
     private var lastAppMenuOutsideAt = 0L
+
+    // A touch on one of the dock's own extra windows (apps button,
+    // scrollbar): the dock sees it as "outside" but must not collapse.
+    private var lastOwnOverlayTouchAt = 0L
+
+    // Drag-to-launch: package being dragged (for the strip's per-app width).
+    private var dragPackage: String? = null
+
+    // Scrolling tiling strip and its scrollbar, the separate apps button
+    // and the handle line shown while the dock is collapsed.
+    private var stripTilerInstance: StripTiler? = null
+    private var stripScrollbar: StripScrollbar? = null
+    private var appsOrb: ImageView? = null
+    private var appsOrbX = 0
+    private var handleLine: View? = null
+    private var collapsedDownX = 0f
+    private var collapsedDownY = 0f
+    private val splitExecutor = Executors.newSingleThreadExecutor()
     // Labels of the deep shortcuts currently listed in the pin-shortcut
     // submenu; lets the click handler tell shortcut entries apart from
     // other Action items with the same icon.
@@ -657,6 +697,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     override fun onDockAppClicked(app: DockApp, anchor: View) {
         val tasks = app.tasks
+        // A tiled pop-up scrolled out of view: bring its column on screen.
+        tasks.firstOrNull { it.id != -1 && stripTilerInstance?.contains(it.id) == true }
+            ?.let { stripTilerInstance?.reveal(it.id) }
         if (tasks.size == 1) {
             val taskId = tasks[0].id
             if (taskId == -1) {
@@ -728,6 +771,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     override fun isAppDragEnabled() = sharedPreferences.getBoolean("drag_to_launch", true)
 
     override fun onDockAppDragStart(app: DockApp, view: View, rawX: Float, rawY: Float) {
+        dragPackage = app.packageName
         startAppDrag(iconPackUtils?.getAppThemedIcon(app.packageName) ?: app.icon, false)
     }
 
@@ -741,6 +785,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     override fun onAppDragStart(app: App, item: View, rawX: Float, rawY: Float) {
+        dragPackage = app.packageName
         startAppDrag(iconPackUtils?.getAppThemedIcon(app.packageName) ?: app.icon, true)
     }
 
@@ -830,17 +875,17 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             }
         }
         val preview = dragPreview ?: return
-        val target = dragTarget(rawX, rawY)
-        if (target == null) {
+        val plan = dragPlan(rawX, rawY)
+        if (plan == null) {
             preview.visibility = View.INVISIBLE
             return
         }
-        val bounds = target.second.bounds
+        val bounds = plan.preview
         val params = preview.layoutParams as WindowManager.LayoutParams
         params.x = bounds.left
         params.y = bounds.top
-        params.width = bounds.right - bounds.left
-        params.height = bounds.bottom - bounds.top
+        params.width = bounds.width()
+        params.height = bounds.height()
         preview.visibility = View.VISIBLE
         try {
             windowManager.updateViewLayout(preview, params)
@@ -848,27 +893,57 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
     }
 
-    /** Where a drop at (rawX, rawY) would open the window, on which display. */
-    private fun dragTarget(rawX: Float, rawY: Float): Pair<Int, DragLaunch.Target>? {
+    /**
+     * What a drop at (rawX, rawY) will do, with the frame to preview:
+     *  - at the very edge of the screen: One UI split screen on that side;
+     *  - elsewhere, with tiling on (needs Shizuku): a pop-up column inserted
+     *    into the scrolling strip before / after the window it lands on;
+     *  - elsewhere, tiling off or unavailable: a floating window (half
+     *    screen in the wider edge bands), as before.
+     * Null over the dock: the drop is cancelled.
+     */
+    private fun dragPlan(rawX: Float, rawY: Float): DropPlan? {
         val displayId = dockDisplayId()
         val usable = snapUsableArea(displayId) ?: return null
+        val x = rawX.toInt()
+        val y = rawY.toInt()
+        if (y >= usable.bottom) return null
+        if (sharedPreferences.getBoolean("split_on_edge_drop", true)) {
+            val display = DeviceUtils.getDisplayBounds(context, displayId)
+            val zone = DragLaunch.veryEdgeFor(
+                display.width(), display.height(), x - display.left, y - display.top,
+                Utils.dpToPx(this, SPLIT_EDGE_DP), usable.bottom - display.top
+            )
+            if (zone != null) {
+                val half = SnapZones.boundsFor(
+                    zone, usable.left, usable.top, usable.width(), usable.height()
+                )
+                return DropPlan.Split(
+                    displayId, Rect(half.left, half.top, half.right, half.bottom), zone
+                )
+            }
+        }
+        val pkg = dragPackage
+        if (pkg != null && stripTiler().isEnabled()) {
+            val preview = stripTiler().previewFor(pkg, x) ?: return null
+            return DropPlan.Tile(displayId, preview, x)
+        }
         val standard = AppUtils.makeLaunchBounds(context, "standard", dockHeight, displayId)
-        // Edge bands are a share of the screen (DragLaunch.EDGE_FRACTION),
-        // never thinner than a fingertip.
         val minBand = Utils.dpToPx(this, dragEdgeMinDp)
         val target = DragLaunch.targetFor(
             usable.left, usable.top, usable.width(), usable.height(),
-            rawX.toInt(), rawY.toInt(), standard.width(), standard.height(), minBand
+            x, y, standard.width(), standard.height(), minBand
         ) ?: return null
-        return displayId to target
+        val b = target.bounds
+        return DropPlan.Floating(displayId, Rect(b.left, b.top, b.right, b.bottom))
     }
 
-    /** End the drag; returns the drop target, or null to launch nothing. */
+    /** End the drag; returns the plan, or null to launch nothing. */
     private fun finishAppDrag(
         rawX: Float, rawY: Float, cancelled: Boolean
-    ): Pair<Int, DragLaunch.Target>? {
+    ): DropPlan? {
         if (!dragActive) return null
-        val target = if (cancelled) null else dragTarget(rawX, rawY)
+        val target = if (cancelled) null else dragPlan(rawX, rawY)
         removeDragOverlays()
         dragActive = false
         if (dragFromMenu) {
@@ -892,6 +967,295 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         dragPreview = null
     }
 
+    // ---- Drop plans ----
+
+    /** What a drop does; [preview] is the frame shown while dragging. */
+    private sealed class DropPlan(val displayId: Int, val preview: Rect) {
+        /** One UI split screen on [zone]'s side. */
+        class Split(displayId: Int, preview: Rect, val zone: SnapZones.SnapZone) :
+            DropPlan(displayId, preview)
+
+        /** Pop-up column in the scrolling strip, inserted by absolute [x]. */
+        class Tile(displayId: Int, preview: Rect, val x: Int) : DropPlan(displayId, preview)
+
+        /** Plain floating window at [preview] (tiling off / no Shizuku). */
+        class Floating(displayId: Int, preview: Rect) : DropPlan(displayId, preview)
+    }
+
+    // ---- One UI split screen ----
+
+    /**
+     * Open [packageName] in One UI's split screen on the side of the edge it
+     * was dropped on. The dropped app comes to the front full screen, then
+     * WMShell moves the app that was in front before it into the side stage
+     * on the opposite side (pairing the two). When a split is already up,
+     * the dropped app itself goes into the side stage instead — moving a
+     * task that is already split can crash SystemUI. Without Shizuku, falls
+     * back to FLAG_ACTIVITY_LAUNCH_ADJACENT.
+     */
+    private fun launchIntoSplit(
+        packageName: String, app: App?, runningTask: AppTask?, plan: DropPlan.Split,
+        pinnedShortcutOnly: Boolean
+    ) {
+        val position = DragLaunch.splitPositionFor(plan.zone)
+        val wrapper = activityManagerWrapper
+        if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
+            launchAdjacent(packageName, app)
+            return
+        }
+        val home = homePackage()
+        val before = wrapper.getRunningTasks(16)
+        val partner = before.firstOrNull { task ->
+            val pkg = task.topActivity?.packageName ?: task.baseActivity?.packageName
+            pkg != null && pkg != packageName && pkg != this.packageName && pkg != home
+        }?.taskId
+        val knownIds = before.map { it.taskId }.toSet()
+
+        if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
+        else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
+            launchPlain(packageName, app, plan.displayId)
+
+        val existingId = runningTask?.id
+        splitExecutor.execute {
+            val taskId = existingId ?: waitForNewTask(wrapper, packageName, knownIds)
+            if (taskId == null) return@execute
+            // Let the launch settle before the shell reparents tasks.
+            Thread.sleep(SPLIT_SETTLE_MS)
+            val moved = when {
+                SplitScreen.isSplitActive() -> SplitScreen.moveToSideStage(taskId, position)
+                partner != null -> SplitScreen.moveToSideStage(partner, 1 - position)
+                else -> null
+            }
+            collapseHandler.post {
+                stripTilerInstance?.remove(taskId)
+                partner?.let { stripTilerInstance?.remove(it) }
+                if (moved == null)
+                    Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
+                updateRunningTasks()
+            }
+        }
+    }
+
+    /** Started with no window options: a normal full-screen task. */
+    private fun launchPlain(packageName: String, app: App?, displayId: Int) {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        if (intent == null || (app != null && app.userHandle != Process.myUserHandle())) {
+            launchApp(null, packageName, null, app, displayId, rememberMode = false)
+            return
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            launchApp(null, packageName, null, app, displayId, rememberMode = false)
+        }
+    }
+
+    /** No Shizuku: ask the system to open the app next to the current one. */
+    private fun launchAdjacent(packageName: String, app: App?) {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        if (intent == null) {
+            launchApp(null, packageName, null, app, rememberMode = false)
+            return
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            launchApp(null, packageName, null, app, rememberMode = false)
+        }
+    }
+
+    /** Waits (worker thread) for a new task of [packageName]. */
+    private fun waitForNewTask(
+        wrapper: ActivityManagerWrapper, packageName: String, knownIds: Set<Int>
+    ): Int? {
+        val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            wrapper.getRunningTasks(32).firstOrNull {
+                (it.topActivity?.packageName ?: it.baseActivity?.packageName) == packageName &&
+                        it.taskId !in knownIds
+            }?.let { return it.taskId }
+            try {
+                Thread.sleep(150)
+            } catch (_: InterruptedException) {
+                return null
+            }
+        }
+        // Single-task apps reuse their task: take any task of the package.
+        return wrapper.getRunningTasks(32).firstOrNull {
+            (it.topActivity?.packageName ?: it.baseActivity?.packageName) == packageName
+        }?.taskId
+    }
+
+    private fun homePackage(): String? = try {
+        packageManager.resolveActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            PackageManager.MATCH_DEFAULT_ONLY
+        )?.activityInfo?.packageName
+    } catch (_: Exception) {
+        null
+    }
+
+    // ---- Scrolling tiling strip ----
+
+    private fun stripTiler(): StripTiler = stripTilerInstance ?: StripTiler(
+        this, sharedPreferences, { activityManagerWrapper },
+        { snapUsableArea(dockDisplayId()) }, { updateStripScrollbar() }
+    ).also { stripTilerInstance = it }
+
+    private fun launchIntoStrip(
+        packageName: String, app: App?, runningTask: AppTask?, plan: DropPlan.Tile,
+        pinnedShortcutOnly: Boolean
+    ) {
+        val tiler = stripTiler()
+        if (runningTask != null) {
+            activityManager.moveTaskToFront(runningTask.id, 0)
+            tiler.addTask(runningTask.id, packageName, plan.x, makePopup = true)
+            if (!isPinned && sharedPreferences.getBoolean("auto_pin", true)) pinDock()
+        } else {
+            val known = activityManagerWrapper?.getRunningTasks(64)?.map { it.taskId }?.toSet()
+                ?: emptySet()
+            if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
+                launchApp(
+                    "custom", packageName, null, app, plan.displayId,
+                    rememberMode = false, boundsOverride = plan.preview
+                )
+            tiler.addWhenLaunched(packageName, plan.x, known)
+        }
+        dockHandler.postDelayed({ updateRunningTasks() }, Timers.RUNNING_TASKS_REFRESH_MS)
+    }
+
+    /**
+     * Show, move or remove the strip's scrollbar: only while the strip is
+     * wider than the screen, just above the dock (or the handle line when
+     * the dock is collapsed).
+     */
+    private fun updateStripScrollbar() {
+        if (!::dockLayout.isInitialized) return
+        val tiler = stripTilerInstance
+        val usable = snapUsableArea(dockDisplayId())
+        val margin = Utils.dpToPx(context, 24)
+        val trackWidth = (usable?.width() ?: 0) - 2 * margin
+        val thumb = if (tiler != null && usable != null && trackWidth > 0 && tiler.isEnabled())
+            tiler.thumb(trackWidth) else null
+        if (thumb == null || usable == null) {
+            stripScrollbar?.let { removeOverlay(it) }
+            stripScrollbar = null
+            return
+        }
+        val bar = stripScrollbar ?: StripScrollbar(context).also { b ->
+            b.onTouchStarted = { lastOwnOverlayTouchAt = SystemClock.elapsedRealtime() }
+            b.onThumbDragged = { start, track -> stripTilerInstance?.scrollToThumb(start, track) }
+            stripScrollbar = b
+        }
+        val height = Utils.dpToPx(context, 20)
+        val params = (bar.layoutParams as? WindowManager.LayoutParams)
+            ?: Utils.makeWindowParams(trackWidth, height, context, preferSecondaryDisplay)
+        params.width = trackWidth
+        params.height = height
+        params.gravity = Gravity.BOTTOM or Gravity.START
+        params.x = usable.left + margin
+        params.y = if (dockLayout.isVisible) dockReservedPx() + Utils.dpToPx(context, 2)
+        else Utils.dpToPx(context, HANDLE_STRIP_DP + 2)
+        bar.setThumb(thumb.first, thumb.second)
+        try {
+            if (bar.isAttachedToWindow) windowManager.updateViewLayout(bar, params)
+            else windowManager.addView(bar, params)
+        } catch (e: Exception) {
+            Log.e(packageName, "strip scrollbar failed: $e")
+        }
+    }
+
+    private fun removeOverlay(view: View) {
+        if (view.isAttachedToWindow) try {
+            windowManager.removeView(view)
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---- Separate apps button (One UI 9.5 style) ----
+
+    private fun separateAppsButton() =
+        sharedPreferences.getBoolean("separate_apps_button", false)
+
+    /**
+     * The app menu button as its own round button left of the dock, shown
+     * and hidden with the dock, styled like it (solid / blur / glass).
+     */
+    private fun updateAppsOrb() {
+        if (dock == null || !::dockLayoutParams.isInitialized || !::appsBtn.isInitialized) return
+        if (!separateAppsButton()) {
+            appsOrb?.let { removeOverlay(it) }
+            appsOrb = null
+            return
+        }
+        val size = dockHeight
+        val orb = appsOrb ?: ImageView(context).also { o ->
+            o.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            o.setOnClickListener { toggleAppMenu() }
+            o.setOnLongClickListener {
+                launchApp(null, null, Intent(Settings.ACTION_APPLICATION_SETTINGS))
+                true
+            }
+            o.setOnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_DOWN)
+                    lastOwnOverlayTouchAt = SystemClock.elapsedRealtime()
+                false
+            }
+            appsOrb = o
+        }
+        orb.setImageDrawable(appsBtn.drawable?.constantState?.newDrawable()?.mutate())
+        orb.imageTintList = appsBtn.imageTintList
+        orb.colorFilter = appsBtn.colorFilter
+        val pad = size / 4
+        orb.setPadding(pad, pad, pad, pad)
+        val params = (orb.layoutParams as? WindowManager.LayoutParams)
+            ?: Utils.makeWindowParams(size, size, context, preferSecondaryDisplay)
+        val shown = dockLayout.isVisible && dock!!.isVisible
+        params.width = size
+        params.height = size
+        params.gravity = Gravity.BOTTOM or Gravity.START
+        params.x = appsOrbX
+        params.y = dockOffsetPx()
+        // Hidden: let touches through instead of blocking that corner.
+        params.flags = if (shown) params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        orb.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        try {
+            if (orb.isAttachedToWindow) windowManager.updateViewLayout(orb, params)
+            else windowManager.addView(orb, params)
+        } catch (e: Exception) {
+            Log.e(packageName, "apps button failed: $e")
+            return
+        }
+        // After adding: a blur hangs off the window.
+        if (SurfaceStyle.style(sharedPreferences) == SurfaceStyle.SOLID) {
+            SurfaceStyle.clear(orb)
+            orb.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            ColorUtils.applyMainColor(context, sharedPreferences, orb)
+        } else SurfaceStyle.apply(
+            context, sharedPreferences, orb, getMainColors(sharedPreferences, this)[0],
+            SurfaceStyle.SHAPE_ROUND, size / 2, size
+        )
+    }
+
+    // ---- Handle line ----
+
+    private fun showHandleLine() = sharedPreferences.getBoolean("show_handle_line", true) &&
+            sharedPreferences.getString("activation_method", "swipe") == "swipe"
+
+    /** The line shows on the collapsed strip only. */
+    private fun updateHandleLine() {
+        val line = handleLine ?: return
+        line.visibility = if (showHandleLine() && ::dockLayout.isInitialized && dockLayout.isGone)
+            View.VISIBLE else View.GONE
+    }
+
+
     private fun dismissAppContextMenus() {
         for (menu in listOf(dockAppContextMenu, appContextMenu)) {
             if (menu != null && menu.isAttachedToWindow) {
@@ -907,11 +1271,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     private fun launchAtDrop(
         packageName: String, app: App?, runningTask: AppTask?,
-        target: Pair<Int, DragLaunch.Target>, pinnedShortcutOnly: Boolean
+        plan: DropPlan, pinnedShortcutOnly: Boolean
     ) {
-        val (displayId, dropTarget) = target
-        val b = dropTarget.bounds
-        val rect = Rect(b.left, b.top, b.right, b.bottom)
+        when (plan) {
+            is DropPlan.Split ->
+                return launchIntoSplit(packageName, app, runningTask, plan, pinnedShortcutOnly)
+
+            is DropPlan.Tile ->
+                return launchIntoStrip(packageName, app, runningTask, plan, pinnedShortcutOnly)
+
+            is DropPlan.Floating -> {}
+        }
+        val displayId = plan.displayId
+        val rect = plan.preview
         val wrapper = activityManagerWrapper
         if (runningTask != null && wrapper != null && wrapper.isAlive()) {
             // Already running: bring it up and move it to the drop spot.
@@ -961,13 +1333,22 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     private fun setDockWidthPercent(percent: Int, update: Boolean) {
         if (!::dockLayoutParams.isInitialized) return
-        if (percent >= DockResize.MAX_PERCENT) {
+        // With the separate apps button, the button + gap + dock are centred
+        // together and the dock gives up room when it would not fit.
+        val orb = if (separateAppsButton()) dockHeight + Utils.dpToPx(context, ORB_GAP_DP) else 0
+        if (percent >= DockResize.MAX_PERCENT && orb == 0) {
             dockLayoutParams.width = WindowManager.LayoutParams.MATCH_PARENT
             dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.START
+            dockLayoutParams.x = 0
         } else {
             val displayWidth = DeviceUtils.getDisplayBounds(context, dockDisplayId()).width()
-            dockLayoutParams.width = DockResize.widthPx(percent, displayWidth).coerceAtLeast(1)
-            dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            val dockWidth = DockResize.widthPx(percent, displayWidth)
+                .coerceAtMost(displayWidth - orb).coerceAtLeast(1)
+            val groupLeft = ((displayWidth - dockWidth - orb) / 2).coerceAtLeast(0)
+            dockLayoutParams.width = dockWidth
+            dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.START
+            dockLayoutParams.x = groupLeft + orb
+            appsOrbX = groupLeft
         }
         if (update && dock != null) {
             try {
@@ -1093,6 +1474,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // The app menu gets its own copy of the same touch; wait a moment so
         // we know whether the touch landed inside it.
         collapseHandler.postDelayed({
+            if (SystemClock.elapsedRealtime() - lastOwnOverlayTouchAt < OUTSIDE_TOUCH_WINDOW_MS * 2)
+                return@postDelayed
             if (appMenuVisible) {
                 // No outside event on the menu = the touch was in the menu.
                 if (lastAppMenuOutsideAt < touchedAt - OUTSIDE_TOUCH_WINDOW_MS) return@postDelayed
@@ -1791,6 +2174,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         dockLayout.visibility = View.VISIBLE
         dockLayout.startAnimation(anim)
         scheduleDockCollapse()
+        updateHandleLine()
+        updateAppsOrb()
+        updateStripScrollbar()
     }
 
     fun pinDock() {
@@ -1824,13 +2210,18 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         if (activationMethod == "swipe") {
                             val height =
                                 sharedPreferences.getString("dock_activation_area", "10")!!.toInt()
-                            dockLayoutParams.height = Utils.dpToPx(context, height)
+                            dockLayoutParams.height = Utils.dpToPx(
+                                context, if (showHandleLine()) max(height, HANDLE_STRIP_DP) else height
+                            )
                             dockLayoutParams.y = 0
                             windowManager.updateViewLayout(dock, dockLayoutParams)
+                            updateHandleLine()
                         } else {
                             dock!!.visibility = View.GONE
                             dockHandle!!.visibility = View.VISIBLE
                         }
+                        updateAppsOrb()
+                        updateStripScrollbar()
                         if (sharedPreferences.getBoolean("first_hide", true))
                             showFirstDockHideDialog(activationMethod)
                     }
@@ -2055,7 +2446,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 width.coerceAtMost(deviceWidth - margins * 2), height.coerceAtMost(usableHeight),
                 context, preferSecondaryDisplay
             )
-            layoutParams.x = margins
+            layoutParams.x = if (separateAppsButton() && appsOrb != null) appsOrbX else margins
             layoutParams.y = margins + dockReservedPx()
             appsGv.layoutManager = GridLayoutManager(
                 context,
@@ -2855,6 +3246,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateDockHeight()
             // The tab shape's flare depends on the dock's height.
             updateDockShape()
+            applyDockWidth()
+            updateAppsOrb()
+            stripTilerInstance?.relayout()
         }
         else if (preference == "dock_width") {
             if (!dockResizing) applyDockWidth()
@@ -2862,13 +3256,26 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateDockGestureExclusion()
         else if (preference == "auto_collapse_delay")
             scheduleDockCollapse()
-        else if (preference.startsWith("surface_"))
+        else if (preference.startsWith("surface_")) {
             applyTheme()
+            updateAppsOrb()
+        }
         else if (preference == "dock_shape" || preference == "corner_radius") {
             updateDockShape()
             applyTheme()
-        } else if (preference == "dock_bottom_offset")
+            updateAppsOrb()
+        } else if (preference == "dock_bottom_offset") {
             applyDockOffset()
+            updateAppsOrb()
+            stripTilerInstance?.relayout()
+        } else if (preference == "separate_apps_button") {
+            updateNavigationBar()
+            applyDockWidth()
+            updateAppsOrb()
+        } else if (preference == "show_handle_line")
+            updateHandleLine()
+        else if (preference == "tile_popups")
+            updateStripScrollbar()
         else if (preference == "handle_position")
             updateHandlePosition()
         else if (preference.startsWith("show_battery_level"))
@@ -3012,6 +3419,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // The width is a percent of the display width, which rotation
         // changes.
         applyDockWidth()
+        updateAppsOrb()
+        stripTilerInstance?.relayout()
         if (appMenuVisible)
             hideAppMenu()
     }
@@ -3044,7 +3453,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             if (sharedPreferences.getBoolean(
                     "enable_nav_apps$orientationValue",
                     true
-                )
+                ) && !separateAppsButton()
             ) View.VISIBLE else View.GONE
         backBtn.visibility =
             if (sharedPreferences.getBoolean(
@@ -3654,6 +4063,25 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             if (view === dock) onDockOutsideTouch()
             return false
         }
+        if (view === dock && ::dockLayout.isInitialized && dockLayout.isGone) {
+            // Collapsed: the window is the bottom strip with the handle line.
+            // Keep the whole gesture (so a swipe up is seen) and treat a tap
+            // as "show the dock".
+            gestureDetector.onTouchEvent(motionEvent)
+            when (motionEvent.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    collapsedDownX = motionEvent.rawX
+                    collapsedDownY = motionEvent.rawY
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    val slop = ViewConfiguration.get(context).scaledTouchSlop
+                    if (hypot(motionEvent.rawX - collapsedDownX, motionEvent.rawY - collapsedDownY) < slop)
+                        showDock()
+                }
+            }
+            return true
+        }
         gestureDetector.onTouchEvent(motionEvent)
         return false
     }
@@ -3681,6 +4109,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         hideSnapPreview()
         collapseHandler.removeCallbacksAndMessages(null)
         removeDragOverlays()
+        stripTilerInstance?.release()
+        splitExecutor.shutdownNow()
+        for (v in listOf<View?>(stripScrollbar, appsOrb)) {
+            if (v != null && v.isAttachedToWindow) try {
+                windowManager.removeView(v)
+            } catch (_: Exception) {
+            }
+        }
         removeAllViews()
         unbindService(notificationServiceConnection)
         super.onDestroy()
@@ -3851,6 +4287,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         applyDockWidth(update = false)
         dockLayoutParams.flags =
             dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        handleLine = View(context).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = Utils.dpToPx(context, 2).toFloat()
+                setColor(0xE6FFFFFF.toInt())
+                setStroke(Utils.dpToPx(context, 1).coerceAtLeast(1), 0x40000000)
+            }
+            visibility = View.GONE
+        }
+        dock!!.gravity = Gravity.CENTER
+        dock!!.addView(
+            handleLine,
+            LinearLayout.LayoutParams(Utils.dpToPx(context, HANDLE_WIDTH_DP), Utils.dpToPx(context, 4))
+        )
         dock!!.edgeGripPx = Utils.dpToPx(context, DockResize.GRIP_DP)
         dock!!.edgeResizeListener = dockEdgeResizeListener
         dock!!.onUserInteraction = { scheduleDockCollapse() }
@@ -3858,6 +4307,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateDockGestureExclusion()
         }
         windowManager.addView(dock, dockLayoutParams)
+        dock!!.post { updateAppsOrb() }
 
         //Dock handle
         handleLayoutParams = Utils.makeWindowParams(

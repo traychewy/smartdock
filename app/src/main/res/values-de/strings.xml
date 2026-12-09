@@ -490,4 +490,14 @@
     <string name="dock_bottom_offset_summary">Das Dock über den unteren Bildschirmrand anheben</string>
     <string name="collapse_on_outside_touch_title">Beim Tippen außerhalb einklappen</string>
     <string name="collapse_on_outside_touch_summary">Ein Tippen außerhalb von Dock und App-Menü blendet beide aus</string>
+    <!-- Split screen, tiling strip, handle line, separate apps button -->
+    <string name="split_on_edge_drop_title">Geteilter Bildschirm ganz am Rand</string>
+    <string name="split_on_edge_drop_summary">Eine App direkt am Bildschirmrand loslassen öffnet sie im geteilten Bildschirm von One UI neben der App im Vordergrund. Erfordert Shizuku.</string>
+    <string name="tile_popups_title">Pop-up-Fenster kacheln</string>
+    <string name="tile_popups_summary">An anderer Stelle losgelassene Apps öffnen sich als Pop-ups nebeneinander auf einem Streifen, der seitlich scrollt. Ein Pop-up in der Größe ändern, um seine Spalte zu verbreitern. Erfordert Shizuku.</string>
+    <string name="show_handle_line_title">Taskleisten-Griff anzeigen</string>
+    <string name="show_handle_line_summary">Eine Linie am unteren Bildschirmrand, solange das Dock ausgeblendet ist: antippen oder nach oben wischen, um das Dock zurückzuholen</string>
+    <string name="separate_apps_button_title">Separate App-Schaltfläche</string>
+    <string name="separate_apps_button_summary">Die Schaltfläche des App-Menüs als eigene runde Schaltfläche neben dem Dock anzeigen, wie in der Taskleiste von One UI 9.5</string>
+    <string name="split_needs_partner">Zuerst eine andere App öffnen, um den Bildschirm mit ihr zu teilen</string>
 </resources>

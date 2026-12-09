@@ -488,4 +488,14 @@
     <string name="dock_bottom_offset_summary">Eleva el dock por encima del borde inferior de la pantalla</string>
     <string name="collapse_on_outside_touch_title">Ocultar al tocar fuera</string>
     <string name="collapse_on_outside_touch_summary">Tocar fuera del dock y del menú de apps los oculta</string>
+    <!-- Split screen, tiling strip, handle line, separate apps button -->
+    <string name="split_on_edge_drop_title">Pantalla dividida en el mismo borde</string>
+    <string name="split_on_edge_drop_summary">Soltar una app justo en el borde de la pantalla la abre en la pantalla dividida de One UI junto a la app en primer plano. Requiere Shizuku.</string>
+    <string name="tile_popups_title">Organizar ventanas emergentes en mosaico</string>
+    <string name="tile_popups_summary">Las apps soltadas en cualquier otro lugar se abren como ventanas emergentes en fila sobre una tira que se desplaza de lado. Cambia el tamaño de una ventana para ensanchar su columna. Requiere Shizuku.</string>
+    <string name="show_handle_line_title">Mostrar el asa de la barra de tareas</string>
+    <string name="show_handle_line_summary">Una línea en la parte inferior de la pantalla mientras el dock está oculto: tócala o desliza hacia arriba sobre ella para recuperar el dock</string>
+    <string name="separate_apps_button_title">Botón de apps separado</string>
+    <string name="separate_apps_button_summary">Muestra el botón del menú de apps como un botón redondo propio junto al dock, como en la barra de tareas de One UI 9.5</string>
+    <string name="split_needs_partner">Abre primero otra app para dividir la pantalla con ella</string>
 </resources>

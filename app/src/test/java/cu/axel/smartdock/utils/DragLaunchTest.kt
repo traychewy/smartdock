@@ -104,4 +104,34 @@ class DragLaunchTest {
         )
         assertNull(DragLaunch.edgeZoneFor(200, 200, 100, 100, 48))
     }
+
+    // --- very edge (split screen) ---
+    // Display 1000 x 800, dock top at 750, band 30 px.
+
+    private fun edge(x: Int, y: Int) = DragLaunch.veryEdgeFor(1000, 800, x, y, 30, 750)
+
+    @Test fun veryEdgeOnEachSide() {
+        assertEquals(SnapZones.SnapZone.LEFT_HALF, edge(5, 400))
+        assertEquals(SnapZones.SnapZone.RIGHT_HALF, edge(990, 400))
+        assertEquals(SnapZones.SnapZone.TOP_HALF, edge(500, 10))
+        // Bottom band sits just above the dock.
+        assertEquals(SnapZones.SnapZone.BOTTOM_HALF, edge(500, 730))
+    }
+
+    @Test fun notTheVeryEdgeIsNotASplit() {
+        assertNull(edge(40, 400))
+        assertNull(edge(500, 400))
+        assertNull(edge(500, 700))
+    }
+
+    @Test fun overTheDockIsNeverASplit() {
+        assertNull(edge(5, 760))
+    }
+
+    @Test fun splitPositions() {
+        assertEquals(0, DragLaunch.splitPositionFor(SnapZones.SnapZone.LEFT_HALF))
+        assertEquals(0, DragLaunch.splitPositionFor(SnapZones.SnapZone.TOP_HALF))
+        assertEquals(1, DragLaunch.splitPositionFor(SnapZones.SnapZone.RIGHT_HALF))
+        assertEquals(1, DragLaunch.splitPositionFor(SnapZones.SnapZone.BOTTOM_HALF))
+    }
 }

@@ -88,5 +88,31 @@
             android:key="drag_to_launch"
             android:summary="@string/drag_to_launch_summary"
             android:title="@string/drag_to_launch_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="drag_to_launch"
+            android:key="split_on_edge_drop"
+            android:summary="@string/split_on_edge_drop_summary"
+            android:title="@string/split_on_edge_drop_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="drag_to_launch"
+            android:key="tile_popups"
+            android:summary="@string/tile_popups_summary"
+            android:title="@string/tile_popups_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="show_handle_line"
+            android:summary="@string/show_handle_line_summary"
+            android:title="@string/show_handle_line_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="separate_apps_button"
+            android:summary="@string/separate_apps_button_summary"
+            android:title="@string/separate_apps_button_title" />
     </PreferenceCategory>
 </PreferenceScreen>
