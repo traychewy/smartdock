@@ -495,9 +495,15 @@
     <string name="split_on_edge_drop_summary">将应用拖到屏幕最边缘松开，即可与前台应用一起在 One UI 分屏中打开。需要 Shizuku。</string>
     <string name="tile_popups_title">平铺弹出窗口</string>
     <string name="tile_popups_summary">拖到其他位置松开的应用会以弹出窗口打开，并排排列在可左右滚动的条带上。调整弹出窗口大小即可拉宽其所在列。需要 Shizuku。</string>
-    <string name="show_handle_line_title">显示任务栏手柄</string>
-    <string name="show_handle_line_summary">程序坞隐藏时在屏幕底部显示一条线：点按或向上滑动即可唤出程序坞</string>
+    <string name="show_handle_line_title">显示小横条</string>
+    <string name="show_handle_line_summary">程序坞隐藏时，屏幕底部的小横条可将其唤回：在其上向上滑动或点按即可</string>
     <string name="separate_apps_button_title">独立的应用按钮</string>
     <string name="separate_apps_button_summary">将应用菜单按钮显示为程序坞旁独立的圆形按钮，类似 One UI 9.5 任务栏</string>
     <string name="split_needs_partner">请先打开另一个应用再进行分屏</string>
+    <!-- Pill -->
+    <string name="pill_width_title">小横条宽度</string>
+    <string name="pill_thickness_title">小横条粗细</string>
+    <string name="pill_offset_title">小横条距底部高度</string>
+    <string name="pill_color_title">小横条颜色</string>
+    <string name="pill_color_summary">小横条的颜色和不透明度</string>
 </resources>

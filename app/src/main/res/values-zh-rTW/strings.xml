@@ -495,9 +495,15 @@
     <string name="split_on_edge_drop_summary">將應用程式拖曳到螢幕最邊緣放開，即可與前景應用程式一起在 One UI 分割畫面中開啟。需要 Shizuku。</string>
     <string name="tile_popups_title">並排彈出式視窗</string>
     <string name="tile_popups_summary">拖曳到其他位置放開的應用程式會以彈出式視窗開啟，並排排列在可左右捲動的長條上。調整彈出式視窗大小即可拉寬其所在欄。需要 Shizuku。</string>
-    <string name="show_handle_line_title">顯示工作列把手</string>
-    <string name="show_handle_line_summary">Dock 隱藏時在螢幕底部顯示一條線：輕觸或向上滑動即可叫出 Dock</string>
+    <string name="show_handle_line_title">顯示小橫條</string>
+    <string name="show_handle_line_summary">Dock 隱藏時，螢幕底部的小橫條可將其叫回：在其上向上滑動或輕觸即可</string>
     <string name="separate_apps_button_title">獨立的應用程式按鈕</string>
     <string name="separate_apps_button_summary">將應用程式選單按鈕顯示為 Dock 旁獨立的圓形按鈕，類似 One UI 9.5 工作列</string>
     <string name="split_needs_partner">請先開啟另一個應用程式再分割畫面</string>
+    <!-- Pill -->
+    <string name="pill_width_title">小橫條寬度</string>
+    <string name="pill_thickness_title">小橫條粗細</string>
+    <string name="pill_offset_title">小橫條距底部高度</string>
+    <string name="pill_color_title">小橫條顏色</string>
+    <string name="pill_color_summary">小橫條的顏色與不透明度</string>
 </resources>

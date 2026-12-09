@@ -495,9 +495,15 @@
     <string name="split_on_edge_drop_summary">Eine App direkt am Bildschirmrand loslassen öffnet sie im geteilten Bildschirm von One UI neben der App im Vordergrund. Erfordert Shizuku.</string>
     <string name="tile_popups_title">Pop-up-Fenster kacheln</string>
     <string name="tile_popups_summary">An anderer Stelle losgelassene Apps öffnen sich als Pop-ups nebeneinander auf einem Streifen, der seitlich scrollt. Ein Pop-up in der Größe ändern, um seine Spalte zu verbreitern. Erfordert Shizuku.</string>
-    <string name="show_handle_line_title">Taskleisten-Griff anzeigen</string>
-    <string name="show_handle_line_summary">Eine Linie am unteren Bildschirmrand, solange das Dock ausgeblendet ist: antippen oder nach oben wischen, um das Dock zurückzuholen</string>
+    <string name="show_handle_line_title">Pille anzeigen</string>
+    <string name="show_handle_line_summary">Solange das Dock ausgeblendet ist, holt eine Pille am unteren Bildschirmrand es zurück: darauf nach oben wischen oder sie antippen</string>
     <string name="separate_apps_button_title">Separate App-Schaltfläche</string>
     <string name="separate_apps_button_summary">Die Schaltfläche des App-Menüs als eigene runde Schaltfläche neben dem Dock anzeigen, wie in der Taskleiste von One UI 9.5</string>
     <string name="split_needs_partner">Zuerst eine andere App öffnen, um den Bildschirm mit ihr zu teilen</string>
+    <!-- Pill -->
+    <string name="pill_width_title">Breite der Pille</string>
+    <string name="pill_thickness_title">Dicke der Pille</string>
+    <string name="pill_offset_title">Abstand der Pille vom unteren Rand</string>
+    <string name="pill_color_title">Farbe der Pille</string>
+    <string name="pill_color_summary">Farbe und Deckkraft der Pille</string>
 </resources>

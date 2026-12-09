@@ -29,6 +29,17 @@ import kotlin.math.abs
  * is guarded by `lock` so the main thread can read previews and the
  * scrollbar thumb while it works. [listener] hears about changes on the main
  * thread.
+ *
+ * Kept cheap, because every placement is a cross-process call that moves
+ * another app's window:
+ *  - only windows whose bounds actually change are touched, and columns
+ *    scrolled fully off screen are parked at one fixed spot beyond the right
+ *    edge, so scrolling moves just the windows on (or entering) the screen;
+ *  - scrolling applies at most once per frame, keeping only the latest
+ *    position;
+ *  - changes are noticed from window events ([nudge]) with a slow poll as a
+ *    safety net, instead of fast polling;
+ *  - the usable area is cached between layout changes.
  */
 class StripTiler(
     private val context: Context,
@@ -49,12 +60,51 @@ class StripTiler(
     private val lastSeen = HashMap<Int, Rect>()
 
     private val applyRunnable = Runnable { applyNow() }
+    private var lastApplyAt = 0L
+    private var pollsSinceTaskCheck = 0
+    private var forceTaskCheck = false
+
+    @Volatile
+    private var cachedArea: Rect? = null
+
+    @Volatile
+    private var cachedAreaAt = 0L
+
     private val pollRunnable = object : Runnable {
         override fun run() {
             poll()
             val empty = synchronized(lock) { strip.isEmpty }
             if (!empty) worker.postDelayed(this, POLL_MS)
         }
+    }
+
+    /** Usable area, recomputed at most every [AREA_CACHE_MS] or after [relayout]. */
+    private fun area(): Rect? {
+        val now = System.currentTimeMillis()
+        val cached = cachedArea
+        if (cached != null && now - cachedAreaAt < AREA_CACHE_MS) return cached
+        return areaProvider()?.also {
+            cachedArea = it
+            cachedAreaAt = now
+        }
+    }
+
+    /** Apply soon, but at most once per frame; the latest state wins. */
+    private fun requestApply() {
+        worker.removeCallbacks(applyRunnable)
+        val wait = (FRAME_MS - (System.currentTimeMillis() - lastApplyAt)).coerceAtLeast(0L)
+        worker.postDelayed(applyRunnable, wait)
+    }
+
+    /**
+     * A window appeared, closed, moved or changed focus: check the managed
+     * windows shortly (debounced), including which tasks still exist.
+     */
+    fun nudge() {
+        if (synchronized(lock) { strip.isEmpty }) return
+        forceTaskCheck = true
+        worker.removeCallbacks(pollRunnable)
+        worker.postDelayed(pollRunnable, NUDGE_MS)
     }
 
     // ---- state queries (any thread) ----
@@ -73,7 +123,7 @@ class StripTiler(
 
     /** Screen rect a pop-up dropped at absolute x [x] would get (preview). */
     fun previewFor(packageName: String, x: Int): Rect? {
-        val area = areaProvider() ?: return null
+        val area = area() ?: return null
         val r = synchronized(lock) {
             strip.previewInsert(x - area.left, widthFor(packageName, area.width()), snap(area))
         }
@@ -82,7 +132,7 @@ class StripTiler(
 
     /** Scrollbar thumb (start, length) for a track [trackWidth] wide, or null. */
     fun thumb(trackWidth: Int): Pair<Int, Int>? {
-        val area = areaProvider() ?: return null
+        val area = area() ?: return null
         return synchronized(lock) { strip.thumb(trackWidth, area.width()) }
     }
 
@@ -134,7 +184,7 @@ class StripTiler(
     /** Scroll just enough to show [taskId]'s column (it got focus). */
     fun reveal(taskId: Int) {
         worker.post {
-            val area = areaProvider() ?: return@post
+            val area = area() ?: return@post
             val changed = synchronized(lock) {
                 val i = strip.indexOf(taskId)
                 if (i < 0) return@synchronized false
@@ -148,19 +198,17 @@ class StripTiler(
 
     /** Scroll so the scrollbar thumb sits at [thumbStart] on a [trackWidth] track. */
     fun scrollToThumb(thumbStart: Int, trackWidth: Int) {
-        val area = areaProvider() ?: return
+        val area = area() ?: return
         synchronized(lock) {
             strip.scrollTo(strip.scrollForThumb(thumbStart, trackWidth, area.width()), area.width())
         }
-        // Coalesce: while dragging, only the latest position is applied.
-        worker.removeCallbacks(applyRunnable)
-        worker.post(applyRunnable)
+        requestApply()
     }
 
     /** Re-place everything (usable area changed: rotation, dock size). */
     fun relayout() {
-        worker.removeCallbacks(applyRunnable)
-        worker.post(applyRunnable)
+        cachedArea = null
+        requestApply()
     }
 
     fun release() {
@@ -171,7 +219,7 @@ class StripTiler(
     // ---- worker thread ----
 
     private fun insert(taskId: Int, packageName: String, x: Int) {
-        val area = areaProvider() ?: return
+        val area = area() ?: return
         synchronized(lock) {
             strip.remove(taskId)
             val index = strip.insertIndexFor(x - area.left)
@@ -186,11 +234,19 @@ class StripTiler(
     }
 
     private fun applyNow() {
-        val area = areaProvider() ?: return
+        lastApplyAt = System.currentTimeMillis()
+        val area = area() ?: return
         val wrapper = wrapperProvider()
         val placements = synchronized(lock) {
             strip.clampScroll(area.width())
-            strip.layout(snap(area)).map { (c, r) -> c.taskId to Rect(r.left, r.top, r.right, r.bottom) }
+            strip.layout(snap(area)).map { (c, r) ->
+                // Fully off screen: park at one fixed spot, so further
+                // scrolling does not move this window at all.
+                val rect = if (r.right <= area.left || r.left >= area.right)
+                    Rect(area.right + PARK_OFFSET, r.top, area.right + PARK_OFFSET + (r.right - r.left), r.bottom)
+                else Rect(r.left, r.top, r.right, r.bottom)
+                c.taskId to rect
+            }
         }
         if (wrapper != null && wrapper.isAlive()) {
             for ((taskId, rect) in placements) {
@@ -206,21 +262,40 @@ class StripTiler(
     private fun poll() {
         val wrapper = wrapperProvider() ?: return
         if (!wrapper.isAlive()) return
-        val area = areaProvider() ?: return
-        val running = wrapper.getRunningTasks(MAX_TASKS).map { it.taskId }.toSet()
+        val area = area() ?: return
+        // Which tasks still exist: asked only after a window event, every few
+        // polls, or when a window reports no bounds — not on every poll.
+        pollsSinceTaskCheck++
+        val checkTasks = forceTaskCheck || pollsSinceTaskCheck >= TASK_CHECK_EVERY
+        var running: Set<Int>? = null
+        if (checkTasks) {
+            running = wrapper.getRunningTasks(MAX_TASKS).map { it.taskId }.toSet()
+            pollsSinceTaskCheck = 0
+            forceTaskCheck = false
+        }
         val slop = Utils.dpToPx(context, SLOP_DP)
         var changed = false
         val columns = synchronized(lock) { strip.columns.map { it.taskId to it.packageName } }
         for ((taskId, packageName) in columns) {
-            if (taskId !in running) {
+            var bounds = wrapper.getTaskBounds(taskId)
+            // A closed task reports empty (or no) bounds: confirm it is gone.
+            if (bounds == null || bounds.isEmpty) {
+                if (running == null) running =
+                    wrapper.getRunningTasks(MAX_TASKS).map { it.taskId }.toSet()
+                bounds = null
+            }
+            if (running != null && taskId !in running) {
                 synchronized(lock) { strip.remove(taskId) }
                 expected.remove(taskId)
                 lastSeen.remove(taskId)
                 changed = true
                 continue
             }
-            val bounds = wrapper.getTaskBounds(taskId) ?: continue
+            if (bounds == null) continue
             val exp = expected[taskId] ?: continue
+            // Parked off screen: if the system nudged it, leave it be — it is
+            // placed properly again once it scrolls into view.
+            if (exp.left >= area.right) continue
             val prev = lastSeen[taskId]
             lastSeen[taskId] = Rect(bounds)
             if (bounds == exp) continue
@@ -257,7 +332,12 @@ class StripTiler(
         private const val FREEFORM = 5
         private const val GAP_DP = 8
         private const val SLOP_DP = 12
-        private const val POLL_MS = 700L
+        private const val POLL_MS = 1500L
+        private const val NUDGE_MS = 200L
+        private const val FRAME_MS = 16L
+        private const val AREA_CACHE_MS = 1000L
+        private const val TASK_CHECK_EVERY = 3
+        private const val PARK_OFFSET = 10000
         private const val LAUNCH_WAIT_MS = 4000L
         private const val MAX_TASKS = 64
         private const val DEFAULT_SHARE = 0.5f

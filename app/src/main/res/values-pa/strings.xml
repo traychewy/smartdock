@@ -496,9 +496,15 @@
     <string name="split_on_edge_drop_summary">ਕਿਸੇ ਐਪ ਨੂੰ ਸਕਰੀਨ ਦੇ ਬਿਲਕੁਲ ਕਿਨਾਰੇ ਤੇ ਛੱਡਣ ਨਾਲ ਉਹ ਸਾਹਮਣੇ ਵਾਲੀ ਐਪ ਦੇ ਨਾਲ One UI ਦੀ ਵੰਡੀ ਸਕਰੀਨ ਵਿੱਚ ਖੁੱਲ੍ਹਦੀ ਹੈ। Shizuku ਲੋੜੀਂਦਾ ਹੈ।</string>
     <string name="tile_popups_title">ਪੌਪ-ਅੱਪ ਵਿੰਡੋਆਂ ਨੂੰ ਟਾਈਲ ਕਰੋ</string>
     <string name="tile_popups_summary">ਕਿਤੇ ਹੋਰ ਛੱਡੀਆਂ ਐਪਾਂ ਪੌਪ-ਅੱਪ ਵਜੋਂ ਨਾਲ-ਨਾਲ ਇੱਕ ਪੱਟੀ ਤੇ ਖੁੱਲ੍ਹਦੀਆਂ ਹਨ ਜੋ ਪਾਸੇ ਵੱਲ ਸਕ੍ਰੋਲ ਹੁੰਦੀ ਹੈ। ਕਾਲਮ ਚੌੜਾ ਕਰਨ ਲਈ ਪੌਪ-ਅੱਪ ਦਾ ਆਕਾਰ ਬਦਲੋ। Shizuku ਲੋੜੀਂਦਾ ਹੈ।</string>
-    <string name="show_handle_line_title">ਟਾਸਕਬਾਰ ਹੈਂਡਲ ਦਿਖਾਓ</string>
-    <string name="show_handle_line_summary">ਡੌਕ ਲੁਕਿਆ ਹੋਣ ਤੇ ਸਕਰੀਨ ਦੇ ਹੇਠਾਂ ਇੱਕ ਲਾਈਨ: ਡੌਕ ਵਾਪਸ ਲਿਆਉਣ ਲਈ ਇਸ ਤੇ ਟੈਪ ਕਰੋ ਜਾਂ ਉੱਪਰ ਸਵਾਈਪ ਕਰੋ</string>
+    <string name="show_handle_line_title">ਪਿੱਲ ਦਿਖਾਓ</string>
+    <string name="show_handle_line_summary">ਡੌਕ ਲੁਕਿਆ ਹੋਣ ਤੇ ਸਕਰੀਨ ਦੇ ਹੇਠਾਂ ਇੱਕ ਪਿੱਲ ਉਸਨੂੰ ਵਾਪਸ ਲਿਆਉਂਦੀ ਹੈ: ਇਸ ਤੇ ਉੱਪਰ ਸਵਾਈਪ ਕਰੋ ਜਾਂ ਟੈਪ ਕਰੋ</string>
     <string name="separate_apps_button_title">ਵੱਖਰਾ ਐਪਸ ਬਟਨ</string>
     <string name="separate_apps_button_summary">ਐਪ ਮੀਨੂ ਬਟਨ ਨੂੰ ਡੌਕ ਦੇ ਨਾਲ ਆਪਣੇ ਗੋਲ ਬਟਨ ਵਜੋਂ ਦਿਖਾਓ, One UI 9.5 ਟਾਸਕਬਾਰ ਵਾਂਗ</string>
     <string name="split_needs_partner">ਸਕਰੀਨ ਵੰਡਣ ਲਈ ਪਹਿਲਾਂ ਕੋਈ ਹੋਰ ਐਪ ਖੋਲ੍ਹੋ</string>
+    <!-- Pill -->
+    <string name="pill_width_title">ਪਿੱਲ ਦੀ ਚੌੜਾਈ</string>
+    <string name="pill_thickness_title">ਪਿੱਲ ਦੀ ਮੋਟਾਈ</string>
+    <string name="pill_offset_title">ਹੇਠਲੇ ਕਿਨਾਰੇ ਤੋਂ ਪਿੱਲ ਦੀ ਉਚਾਈ</string>
+    <string name="pill_color_title">ਪਿੱਲ ਦਾ ਰੰਗ</string>
+    <string name="pill_color_summary">ਪਿੱਲ ਦਾ ਰੰਗ ਅਤੇ ਧੁੰਦਲਾਪਣ</string>
 </resources>

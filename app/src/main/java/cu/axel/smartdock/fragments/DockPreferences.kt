@@ -11,6 +11,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.LabelFormatter
 import cu.axel.smartdock.R
 import cu.axel.smartdock.preferences.SliderPreference
+import cu.axel.smartdock.dialogs.ColorPickerDialog
 import cu.axel.smartdock.services.DockService
 import cu.axel.smartdock.utils.DockResize
 
@@ -61,6 +62,70 @@ class DockPreferences : PreferenceFragmentCompat() {
                 }
             }
         })
+        val pillWidth = findPreference<SliderPreference>("pill_width")!!
+        pillWidth.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = pillWidth.slider
+                slider.isTickVisible = false
+                slider.labelBehavior = LabelFormatter.LABEL_GONE
+                slider.stepSize = 1f
+                slider.valueFrom = DockService.PILL_MIN_WIDTH_DP.toFloat()
+                slider.valueTo = DockService.PILL_MAX_WIDTH_DP.toFloat()
+                // Clamp first: a stored value outside the range crashes the slider.
+                slider.value = (pillWidth.sharedPreferences!!.getString(pillWidth.key, "120")!!
+                    .toIntOrNull() ?: 120).coerceIn(DockService.PILL_MIN_WIDTH_DP, DockService.PILL_MAX_WIDTH_DP).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    pillWidth.sharedPreferences!!.edit {
+                        putString(pillWidth.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
+        val pillThickness = findPreference<SliderPreference>("pill_thickness")!!
+        pillThickness.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = pillThickness.slider
+                slider.isTickVisible = false
+                slider.labelBehavior = LabelFormatter.LABEL_GONE
+                slider.stepSize = 1f
+                slider.valueFrom = DockService.PILL_MIN_THICKNESS_DP.toFloat()
+                slider.valueTo = DockService.PILL_MAX_THICKNESS_DP.toFloat()
+                // Clamp first: a stored value outside the range crashes the slider.
+                slider.value = (pillThickness.sharedPreferences!!.getString(pillThickness.key, "4")!!
+                    .toIntOrNull() ?: 4).coerceIn(DockService.PILL_MIN_THICKNESS_DP, DockService.PILL_MAX_THICKNESS_DP).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    pillThickness.sharedPreferences!!.edit {
+                        putString(pillThickness.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
+        val pillOffset = findPreference<SliderPreference>("pill_offset")!!
+        pillOffset.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = pillOffset.slider
+                slider.isTickVisible = false
+                slider.labelBehavior = LabelFormatter.LABEL_GONE
+                slider.stepSize = 1f
+                slider.valueFrom = 0.toFloat()
+                slider.valueTo = DockService.PILL_MAX_OFFSET_DP.toFloat()
+                // Clamp first: a stored value outside the range crashes the slider.
+                slider.value = (pillOffset.sharedPreferences!!.getString(pillOffset.key, "4")!!
+                    .toIntOrNull() ?: 4).coerceIn(0, DockService.PILL_MAX_OFFSET_DP).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    pillOffset.sharedPreferences!!.edit {
+                        putString(pillOffset.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
+        findPreference<Preference>("pill_color")!!.setOnPreferenceClickListener { pref ->
+            ColorPickerDialog.show(
+                requireContext(), pref.sharedPreferences!!, "pill_color", "pill_alpha",
+                "#FFFFFF", 230
+            )
+            true
+        }
         val dockWidth = findPreference<SliderPreference>("dock_width")!!
         dockWidth.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
             override fun onDialogShown() {

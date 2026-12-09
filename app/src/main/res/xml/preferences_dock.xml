@@ -109,6 +109,30 @@
             android:summary="@string/show_handle_line_summary"
             android:title="@string/show_handle_line_title" />
 
+        <cu.axel.smartdock.preferences.SliderPreference
+            android:defaultValue="120"
+            android:dependency="show_handle_line"
+            android:key="pill_width"
+            android:title="@string/pill_width_title" />
+
+        <cu.axel.smartdock.preferences.SliderPreference
+            android:defaultValue="4"
+            android:dependency="show_handle_line"
+            android:key="pill_thickness"
+            android:title="@string/pill_thickness_title" />
+
+        <cu.axel.smartdock.preferences.SliderPreference
+            android:defaultValue="4"
+            android:dependency="show_handle_line"
+            android:key="pill_offset"
+            android:title="@string/pill_offset_title" />
+
+        <Preference
+            android:dependency="show_handle_line"
+            android:key="pill_color"
+            android:summary="@string/pill_color_summary"
+            android:title="@string/pill_color_title" />
+
         <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="separate_apps_button"

@@ -67,6 +67,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.Animation
 import android.view.animation.AnimationUtils
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -186,9 +189,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** Gap between the separate apps button and the dock. */
         const val ORB_GAP_DP = 10
 
-        /** Collapsed strip height when the handle line shows. */
-        const val HANDLE_STRIP_DP = 16
-        const val HANDLE_WIDTH_DP = 120
+        /** Pill: limits (dp) and the touch margin around the line. */
+        const val PILL_MIN_WIDTH_DP = 40
+        const val PILL_MAX_WIDTH_DP = 400
+        const val PILL_MIN_THICKNESS_DP = 2
+        const val PILL_MAX_THICKNESS_DP = 12
+        const val PILL_MAX_OFFSET_DP = 48
+        const val PILL_TOUCH_PAD_DP = 14
+
+        /** Show animation: slide up with a small overshoot. */
+        const val SHOW_ANIM_MS = 380L
+        const val HIDE_ANIM_MS = 200L
+        const val BOUNCE_TENSION = 1.2f
+        const val BOUNCE_HEADROOM_DP = 10
 
         /** Split screen: wait for the dropped app's task, then let it settle. */
         const val SPLIT_WAIT_MS = 4000L
@@ -310,6 +323,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var stripTilerInstance: StripTiler? = null
     private var stripScrollbar: StripScrollbar? = null
     private var appsOrb: ImageView? = null
+    private var appsOrbContainer: FrameLayout? = null
     private var appsOrbX = 0
     private var handleLine: View? = null
     private var collapsedDownX = 0f
@@ -1150,18 +1164,24 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             stripScrollbar = b
         }
         val height = Utils.dpToPx(context, 20)
-        val params = (bar.layoutParams as? WindowManager.LayoutParams)
-            ?: Utils.makeWindowParams(trackWidth, height, context, preferSecondaryDisplay)
-        params.width = trackWidth
-        params.height = height
-        params.gravity = Gravity.BOTTOM or Gravity.START
-        params.x = usable.left + margin
-        params.y = if (dockLayout.isVisible) dockReservedPx() + Utils.dpToPx(context, 2)
-        else Utils.dpToPx(context, HANDLE_STRIP_DP + 2)
+        val x = usable.left + margin
+        val y = if (dockLayout.isVisible) dockReservedPx() + Utils.dpToPx(context, 2)
+        else collapsedHeightPx() + Utils.dpToPx(context, 2)
         bar.setThumb(thumb.first, thumb.second)
+        val params = bar.layoutParams as? WindowManager.LayoutParams
+        // Thumb-only change (scrolling): the view redraws, no window relayout.
+        if (bar.isAttachedToWindow && params != null && params.width == trackWidth &&
+            params.height == height && params.x == x && params.y == y
+        ) return
+        val p = params ?: Utils.makeWindowParams(trackWidth, height, context, preferSecondaryDisplay)
+        p.width = trackWidth
+        p.height = height
+        p.gravity = Gravity.BOTTOM or Gravity.START
+        p.x = x
+        p.y = y
         try {
-            if (bar.isAttachedToWindow) windowManager.updateViewLayout(bar, params)
-            else windowManager.addView(bar, params)
+            if (bar.isAttachedToWindow) windowManager.updateViewLayout(bar, p)
+            else windowManager.addView(bar, p)
         } catch (e: Exception) {
             Log.e(packageName, "strip scrollbar failed: $e")
         }
@@ -1186,11 +1206,16 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private fun updateAppsOrb() {
         if (dock == null || !::dockLayoutParams.isInitialized || !::appsBtn.isInitialized) return
         if (!separateAppsButton()) {
-            appsOrb?.let { removeOverlay(it) }
+            appsOrbContainer?.let { removeOverlay(it) }
+            appsOrbContainer = null
             appsOrb = null
             return
         }
         val size = dockHeight
+        val headroom = Utils.dpToPx(context, BOUNCE_HEADROOM_DP)
+        // The window is a transparent container a little taller than the
+        // button, so the button can bounce up into it while animating.
+        val container = appsOrbContainer ?: FrameLayout(context).also { appsOrbContainer = it }
         val orb = appsOrb ?: ImageView(context).also { o ->
             o.scaleType = ImageView.ScaleType.CENTER_INSIDE
             o.setOnClickListener { toggleAppMenu() }
@@ -1204,27 +1229,35 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 false
             }
             appsOrb = o
+            container.addView(o, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM))
+        }
+        (orb.layoutParams as? FrameLayout.LayoutParams)?.let {
+            if (it.width != size || it.height != size) {
+                it.width = size
+                it.height = size
+                orb.layoutParams = it
+            }
         }
         orb.setImageDrawable(appsBtn.drawable?.constantState?.newDrawable()?.mutate())
         orb.imageTintList = appsBtn.imageTintList
         orb.colorFilter = appsBtn.colorFilter
         val pad = size / 4
         orb.setPadding(pad, pad, pad, pad)
-        val params = (orb.layoutParams as? WindowManager.LayoutParams)
-            ?: Utils.makeWindowParams(size, size, context, preferSecondaryDisplay)
+        val params = (container.layoutParams as? WindowManager.LayoutParams)
+            ?: Utils.makeWindowParams(size, size + headroom, context, preferSecondaryDisplay)
         val shown = dockLayout.isVisible && dock!!.isVisible
         params.width = size
-        params.height = size
+        params.height = size + headroom
         params.gravity = Gravity.BOTTOM or Gravity.START
         params.x = appsOrbX
         params.y = dockOffsetPx()
         // Hidden: let touches through instead of blocking that corner.
         params.flags = if (shown) params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        orb.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        container.visibility = if (shown) View.VISIBLE else View.INVISIBLE
         try {
-            if (orb.isAttachedToWindow) windowManager.updateViewLayout(orb, params)
-            else windowManager.addView(orb, params)
+            if (container.isAttachedToWindow) windowManager.updateViewLayout(container, params)
+            else windowManager.addView(container, params)
         } catch (e: Exception) {
             Log.e(packageName, "apps button failed: $e")
             return
@@ -1243,7 +1276,93 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         )
     }
 
-    // ---- Handle line ----
+    /** Slide the separate apps button in (with the dock's bounce) or out. */
+    private fun animateAppsOrb(show: Boolean) {
+        val orb = appsOrb ?: return
+        val travel = (dockHeight + Utils.dpToPx(context, BOUNCE_HEADROOM_DP)).toFloat()
+        orb.animate().cancel()
+        if (show) {
+            orb.translationY = travel
+            orb.animate().translationY(0f)
+                .setDuration(SHOW_ANIM_MS)
+                .setInterpolator(OvershootInterpolator(BOUNCE_TENSION))
+                .start()
+        } else orb.animate().translationY(travel)
+            .setDuration(HIDE_ANIM_MS)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    // ---- Pill (handle line) ----
+    //
+    // While the dock is collapsed with the swipe activation, the dock window
+    // shrinks to the pill: a visible line (width, thickness, height from the
+    // bottom and color are settings) inside a slightly larger touch area.
+    // Swipe up on it or tap it to bring the dock back. Without the pill, the
+    // old invisible full-width strip is used.
+
+    private fun pillWidthPx() = Utils.dpToPx(
+        context, (sharedPreferences.getString("pill_width", "120")!!.toIntOrNull() ?: 120)
+            .coerceIn(PILL_MIN_WIDTH_DP, PILL_MAX_WIDTH_DP)
+    )
+
+    private fun pillThicknessPx() = Utils.dpToPx(
+        context, (sharedPreferences.getString("pill_thickness", "4")!!.toIntOrNull() ?: 4)
+            .coerceIn(PILL_MIN_THICKNESS_DP, PILL_MAX_THICKNESS_DP)
+    )
+
+    private fun pillOffsetPx() = Utils.dpToPx(
+        context, (sharedPreferences.getString("pill_offset", "4")!!.toIntOrNull() ?: 4)
+            .coerceIn(0, PILL_MAX_OFFSET_DP)
+    )
+
+    private fun pillColor(): Int {
+        val rgb = ColorUtils.toColor(sharedPreferences.getString("pill_color", "#FFFFFF"))
+        val alpha = sharedPreferences.getInt("pill_alpha", 230).coerceIn(0, 255)
+        return (rgb and 0x00FFFFFF) or (alpha shl 24)
+    }
+
+    private fun styleHandleLine() {
+        val line = handleLine ?: return
+        val thickness = pillThicknessPx()
+        line.background = GradientDrawable().apply {
+            cornerRadius = thickness / 2f
+            setColor(pillColor())
+            // A faint edge keeps a light pill visible on light wallpapers.
+            setStroke(Utils.dpToPx(context, 1).coerceAtLeast(1), 0x33000000)
+        }
+        (line.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.width = pillWidthPx()
+            it.height = thickness
+            it.bottomMargin = if (showHandleLine()) pillOffsetPx() else 0
+            line.layoutParams = it
+        }
+    }
+
+    /** Top of the collapsed window above the screen bottom. */
+    private fun collapsedHeightPx(): Int = if (showHandleLine())
+        pillOffsetPx() + pillThicknessPx() + Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
+    else Utils.dpToPx(context, sharedPreferences.getString("dock_activation_area", "10")!!.toInt())
+
+    /** Shrink the collapsed dock window to the pill (or the old strip). */
+    private fun applyCollapsedGeometry() {
+        if (showHandleLine()) {
+            styleHandleLine()
+            dockLayoutParams.width = pillWidthPx() + 2 * Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
+            dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            dockLayoutParams.x = 0
+        } else applyDockWidth(update = false)
+        dockLayoutParams.height = collapsedHeightPx()
+        dockLayoutParams.y = 0
+        try {
+            windowManager.updateViewLayout(dock, dockLayoutParams)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun isCollapsedToStrip() = ::dockLayout.isInitialized && dockLayout.isGone &&
+            dock?.isVisible == true &&
+            sharedPreferences.getString("activation_method", "swipe") == "swipe"
 
     /**
      * Bring the collapsed dock back from a swipe up or a tap on the bottom
@@ -1531,6 +1650,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        // Windows opened, closed, moved or refocused: let the tiling strip
+        // check its windows now rather than on its slow poll.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) stripTilerInstance?.nudge()
         if (!isPinned)
             return
 
@@ -2173,21 +2297,46 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         dock!!.isVisible = !keyguardManager.isKeyguardLocked
         dockHandle!!.visibility = View.GONE
 
-        if (dockLayoutParams.height != dockHeight || dockLayoutParams.y != dockOffsetPx()) {
-            dockLayoutParams.height = dockHeight
-            dockLayoutParams.y = dockOffsetPx()
-            windowManager.updateViewLayout(dock, dockLayoutParams)
-        }
+        // Back to the full dock (collapsed, the window is only the pill),
+        // with some headroom above it so the bounce is not clipped.
+        val headroom = Utils.dpToPx(context, BOUNCE_HEADROOM_DP)
+        applyDockWidth(update = false)
+        dockLayoutParams.height = dockHeight + headroom
+        dockLayoutParams.y = dockOffsetPx()
+        dock!!.setPadding(0, headroom, 0, 0)
+        windowManager.updateViewLayout(dock, dockLayoutParams)
 
         dockHandler.removeCallbacksAndMessages(null)
         updateRunningTasks()
-        val anim = AnimationUtils.loadAnimation(context, R.anim.slide_up)
+        // Slide up from below with a small bounce (One UI 9.5 style); the
+        // separate apps button rises with it.
+        dockLayout.clearAnimation()
+        dockLayout.animate().cancel()
+        dockLayout.translationY = (dockHeight + headroom).toFloat()
         dockLayout.visibility = View.VISIBLE
-        dockLayout.startAnimation(anim)
-        scheduleDockCollapse()
         updateHandleLine()
         updateAppsOrb()
+        animateAppsOrb(true)
+        dockLayout.animate().translationY(0f)
+            .setDuration(SHOW_ANIM_MS)
+            .setInterpolator(OvershootInterpolator(BOUNCE_TENSION))
+            .withEndAction { settleDockWindow() }
+            .start()
+        scheduleDockCollapse()
         updateStripScrollbar()
+    }
+
+    /** After the show animation: drop the bounce headroom. */
+    private fun settleDockWindow() {
+        if (dock == null || !dockLayout.isVisible) return
+        dock!!.setPadding(0, 0, 0, 0)
+        if (dockLayoutParams.height != dockHeight) {
+            dockLayoutParams.height = dockHeight
+            try {
+                windowManager.updateViewLayout(dock, dockLayoutParams)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun pinDock() {
@@ -2211,6 +2360,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         dockHandler.removeCallbacksAndMessages(null)
         dockHandler.postDelayed({
             if (!isPinned) {
+                dockLayout.animate().cancel()
+                dockLayout.translationY = 0f
+                settleDockWindow()
+                animateAppsOrb(false)
                 val animation = AnimationUtils.loadAnimation(context, R.anim.slide_down)
                 animation.setAnimationListener(object : Animation.AnimationListener {
                     override fun onAnimationStart(p1: Animation) {}
@@ -2219,13 +2372,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         val activationMethod =
                             sharedPreferences.getString("activation_method", "swipe")!!
                         if (activationMethod == "swipe") {
-                            val height =
-                                sharedPreferences.getString("dock_activation_area", "10")!!.toInt()
-                            dockLayoutParams.height = Utils.dpToPx(
-                                context, if (showHandleLine()) max(height, HANDLE_STRIP_DP) else height
-                            )
-                            dockLayoutParams.y = 0
-                            windowManager.updateViewLayout(dock, dockLayoutParams)
+                            applyCollapsedGeometry()
                             updateHandleLine()
                         } else {
                             dock!!.visibility = View.GONE
@@ -3283,8 +3430,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateNavigationBar()
             applyDockWidth()
             updateAppsOrb()
-        } else if (preference == "show_handle_line")
+        } else if (preference == "show_handle_line" || preference.startsWith("pill_")) {
+            styleHandleLine()
+            if (isCollapsedToStrip()) applyCollapsedGeometry()
             updateHandleLine()
+            updateStripScrollbar()
+        }
         else if (preference == "tile_popups")
             updateStripScrollbar()
         else if (preference == "handle_position")
@@ -4122,7 +4273,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         removeDragOverlays()
         stripTilerInstance?.release()
         splitExecutor.shutdownNow()
-        for (v in listOf<View?>(stripScrollbar, appsOrb)) {
+        for (v in listOf<View?>(stripScrollbar, appsOrbContainer)) {
             if (v != null && v.isAttachedToWindow) try {
                 windowManager.removeView(v)
             } catch (_: Exception) {
@@ -4298,19 +4449,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         applyDockWidth(update = false)
         dockLayoutParams.flags =
             dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        handleLine = View(context).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = Utils.dpToPx(context, 2).toFloat()
-                setColor(0xE6FFFFFF.toInt())
-                setStroke(Utils.dpToPx(context, 1).coerceAtLeast(1), 0x40000000)
-            }
-            visibility = View.GONE
-        }
-        dock!!.gravity = Gravity.CENTER
-        dock!!.addView(
-            handleLine,
-            LinearLayout.LayoutParams(Utils.dpToPx(context, HANDLE_WIDTH_DP), Utils.dpToPx(context, 4))
-        )
+        handleLine = View(context).apply { visibility = View.GONE }
+        dock!!.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        dock!!.addView(handleLine, LinearLayout.LayoutParams(pillWidthPx(), pillThicknessPx()))
+        styleHandleLine()
         dock!!.edgeGripPx = Utils.dpToPx(context, DockResize.GRIP_DP)
         dock!!.edgeResizeListener = dockEdgeResizeListener
         dock!!.onUserInteraction = { scheduleDockCollapse() }
