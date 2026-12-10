@@ -239,6 +239,8 @@ object SplitScreen {
 
     private const val SURVEY_DONE = "(survey complete)"
 
+    val isCollecting: Boolean get() = collecting
+
     /** Known classes plus the system services and shell commands Samsung adds. */
     private fun quickReport(): String {
         exemptOnce()
