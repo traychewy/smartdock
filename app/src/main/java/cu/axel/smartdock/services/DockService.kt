@@ -1092,7 +1092,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             fun pkgOf(t: ActivityManager.RunningTaskInfo) =
                 t.topActivity?.packageName ?: t.baseActivity?.packageName
             SplitScreen.log("home $home; tasks: " + before.take(8).joinToString { t ->
-                "#${t.taskId} ${pkgOf(t)} ${SplitScreen.modeName(modes[t.taskId])}"
+                "#${t.taskId} ${pkgOf(t)} ${SplitScreen.modeName(modes[t.taskId])}" +
+                        " type ${SplitScreen.activityType(t) ?: "?"}" +
+                        (if (SplitScreen.isVisible(t) == false) " hidden" else "")
             })
 
             // A split (One UI's own, 2 or 3 apps, 90:10 included) is already
@@ -1110,10 +1112,26 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 return
             }
 
-            // Pair with the app in front, and only if it is plain full screen.
-            val partnerTask = before.firstOrNull { t ->
-                val pkg = pkgOf(t)
-                pkg != null && pkg != packageName && pkg != this.packageName && pkg != home
+            // Pair with the app on screen: the front-most task that is a
+            // normal app (not a home screen or recents) and not hidden.
+            // Skip the dropped app and Smart Dock's own settings; if a home
+            // screen comes first, the user is on a home screen and there is
+            // nothing to split with (One UI won't split a launcher, and
+            // picking a background home task is what made moveToSideStage a
+            // silent no-op).
+            val homes = homePackages()
+            val partnerTask = run {
+                for (t in before) {
+                    val pkg = pkgOf(t) ?: continue
+                    if (pkg == packageName || pkg == this.packageName) continue
+                    val type = SplitScreen.activityType(t)
+                    val isHome = pkg in homes || pkg == home ||
+                            (type != null && type != SplitScreen.ACTIVITY_TYPE_STANDARD)
+                    if (isHome) return@run null
+                    if (SplitScreen.isVisible(t) == false) continue
+                    return@run t
+                }
+                null
             }
             val partnerMode = partnerTask?.let { modes[it.taskId] }
             val display = DeviceUtils.getDisplayBounds(context, plan.displayId)
@@ -1130,7 +1148,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         "; dropped app running: ${runningTask?.id ?: "no"}"
             )
             if (partner == null) {
+                // Nothing to pair with: still open the app, full screen.
                 Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
+                if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
+                else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
+                    launchPlain(packageName, app, plan.displayId)
                 return
             }
             val knownIds = before.map { it.taskId }.toSet()
@@ -1226,6 +1248,16 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         return wrapper.getRunningTasks(32).firstOrNull {
             (it.topActivity?.packageName ?: it.baseActivity?.packageName) == packageName
         }?.taskId
+    }
+
+    /** Every installed home screen (One UI Home stays alive behind a third-party launcher). */
+    private fun homePackages(): Set<String> = try {
+        packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            PackageManager.MATCH_ALL
+        ).mapNotNull { it.activityInfo?.packageName }.toSet()
+    } catch (_: Exception) {
+        emptySet()
     }
 
     private fun homePackage(): String? = try {

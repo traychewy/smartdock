@@ -97,7 +97,7 @@ class AdvancedPreferences : PreferenceFragmentCompat() {
         // and shareable via ACTION_SEND so a bug report carries context.
         findPreference<Preference>("view_diagnostics")!!.setOnPreferenceClickListener {
             // Starts the (slow, background) multi-window survey on first open.
-            SplitScreen.collectApiReportAsync()
+            SplitScreen.collectApiReportAsync(requireContext())
             val text = DiagnosticsBuilder.build(requireContext())
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.diagnostics_panel_title)

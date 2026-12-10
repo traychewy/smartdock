@@ -46,6 +46,7 @@ object SplitScreen {
     const val MODE_FULLSCREEN = 1
     const val MODE_FREEFORM = 5
     const val MODE_MULTI_WINDOW = 6
+    const val ACTIVITY_TYPE_STANDARD = 1
 
     private val attempt = StringBuilder()
     private var attemptStart = 0L
@@ -111,6 +112,24 @@ object SplitScreen {
         null
     }
 
+    /** 1 a normal app, 2 a home screen, 3 recents; null if unreadable. */
+    fun activityType(task: ActivityManager.RunningTaskInfo): Int? = try {
+        exemptOnce()
+        val conf = TaskInfo::class.java.getField("configuration").get(task) as Configuration
+        val wc = Configuration::class.java.getField("windowConfiguration").get(conf)!!
+        wc.javaClass.getMethod("getActivityType").invoke(wc) as Int
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** Whether the task is on screen; null if the field can't be read. */
+    fun isVisible(task: ActivityManager.RunningTaskInfo): Boolean? = try {
+        exemptOnce()
+        TaskInfo::class.java.getField("isVisible").getBoolean(task)
+    } catch (t: Throwable) {
+        null
+    }
+
     fun modeName(mode: Int?): String = when (mode) {
         null -> "?"
         MODE_FULLSCREEN -> "fullscreen"
@@ -167,6 +186,9 @@ object SplitScreen {
         "com.samsung.android.multiwindow.IMultiTaskingBinder",
         "com.samsung.android.multiwindow.MultiWindowUtils",
         "com.samsung.android.multiwindow.MultiWindowCoreState",
+        "com.samsung.android.multiwindow.MultiWindowEdgeDetector",
+        "com.samsung.android.multiwindow.MultiSplitActivityOptions",
+        "com.samsung.android.app.SemMultiWindowManager",
         "android.app.ActivityOptions",
         "android.app.IActivityTaskManager",
         "android.app.ActivityTaskManager",
@@ -174,27 +196,92 @@ object SplitScreen {
     )
 
     /**
-     * Start the survey on its own background thread (slow: scans the boot
-     * class path); [apiReport] fills in when it is done. Only runs when the
-     * diagnostics are opened, never on its own.
+     * Start the survey on its own background thread; only runs when the
+     * diagnostics are opened. A saved report from an earlier run shows at
+     * once. The quick part (known classes, Samsung services) is published
+     * within a second or two; the boot jar scan is slow and is appended
+     * when it finishes, then saved so it never has to run again.
      */
-    fun collectApiReportAsync() {
-        if (apiReport != null || collecting) return
+    fun collectApiReportAsync(context: Context) {
+        val file = File(context.filesDir, "multiwindow_survey.txt")
+        if (apiReport == null) try {
+            if (file.exists()) apiReport = file.readText()
+        } catch (_: Throwable) {
+        }
+        if (apiReport?.contains(SURVEY_DONE) == true || collecting) return
         collecting = true
         Thread({
-            apiReport = try {
-                buildReport()
-            } catch (t: Throwable) {
-                "survey failed: $t"
+            try {
+                val quick = try {
+                    quickReport()
+                } catch (t: Throwable) {
+                    "quick survey failed: $t\n"
+                }
+                apiReport = quick + "\n(boot jar scan still running: reopen later for the rest)"
+                val full = try {
+                    buildReport()
+                } catch (t: Throwable) {
+                    "jar scan failed: $t"
+                }
+                apiReport = quick + "\n" + full + "\n" + SURVEY_DONE
+                try {
+                    file.writeText(apiReport!!)
+                } catch (_: Throwable) {
+                }
+            } finally {
+                collecting = false
             }
-            collecting = false
         }, "multiwindow-survey").apply {
             isDaemon = true
             start()
         }
     }
 
-    val isCollecting: Boolean get() = collecting
+    private const val SURVEY_DONE = "(survey complete)"
+
+    /** Known classes plus the system services and shell commands Samsung adds. */
+    private fun quickReport(): String {
+        exemptOnce()
+        val sb = StringBuilder()
+        val (_, services, sErr) = DeviceUtils.runViaShizukuVerbose(
+            "service list 2>&1 | grep -iE 'multi|split|window|task|stage|dex|desk' | head -40"
+        )
+        sb.appendLine("Services:")
+        sb.appendLine(services.trim().ifBlank { "  <none> ${sErr.trim()}" })
+        val (_, cmds, _) = DeviceUtils.runViaShizukuVerbose(
+            "cmd -l 2>&1 | grep -iE 'multi|split|window|task|stage|dex|desk' | head -40"
+        )
+        sb.appendLine("cmd services: " + cmds.trim().replace('\n', ' ').ifBlank { "<none>" })
+        for (svc in listOf("multiwindow", "multitasking", "multiwindowmanager")) {
+            val (exit, out, err) = DeviceUtils.runViaShizukuVerbose("cmd $svc help 2>&1 | head -40")
+            if (out.isNotBlank() && !out.contains("Can't find service")) {
+                sb.appendLine("cmd $svc help (exit $exit):")
+                sb.appendLine(out.trim().take(1500))
+            } else if (err.isNotBlank()) sb.appendLine("cmd $svc: ${err.trim().take(120)}")
+        }
+        sb.appendLine()
+        inspect(KNOWN_CLASSES, sb)
+        return sb.toString()
+    }
+
+    private fun inspect(names: Collection<String>, sb: StringBuilder) {
+        for (name in names) {
+            if (sb.length > MAX_REPORT_CHARS) break
+            val cls = try {
+                Class.forName(name)
+            } catch (_: Throwable) {
+                sb.appendLine("[$name] not found")
+                continue
+            }
+            val methods = declaredMethods(cls)
+                .filter { METHOD_PATTERN.containsMatchIn(it.name) }
+                .map { signature(it) }
+                .distinct()
+                .sorted()
+            sb.appendLine("[$name] ${methods.size} matching methods")
+            methods.take(80).forEach { sb.appendLine("  $it") }
+        }
+    }
 
     private fun buildReport(): String {
         exemptOnce()
@@ -223,28 +310,13 @@ object SplitScreen {
         found.take(150).forEach { sb.appendLine("  $it") }
         sb.appendLine()
 
-        val toInspect = LinkedHashSet<String>(KNOWN_CLASSES)
-        found.filter { n ->
+        val toInspect = LinkedHashSet<String>()
+        found.filter { n -> n !in KNOWN_CLASSES &&
             n.startsWith("com.samsung") && !n.contains('$') &&
                     (n.endsWith("Manager") || n.endsWith("Binder") || n.endsWith("Utils") ||
                             n.endsWith("Options") || n.endsWith("Controller"))
         }.forEach { toInspect.add(it) }
-        for (name in toInspect) {
-            if (sb.length > MAX_REPORT_CHARS) break
-            val cls = try {
-                Class.forName(name)
-            } catch (_: Throwable) {
-                sb.appendLine("[$name] not found")
-                continue
-            }
-            val methods = declaredMethods(cls)
-                .filter { METHOD_PATTERN.containsMatchIn(it.name) }
-                .map { signature(it) }
-                .distinct()
-                .sorted()
-            sb.appendLine("[$name] ${methods.size} matching methods")
-            methods.take(80).forEach { sb.appendLine("  $it") }
-        }
+        inspect(toInspect, sb)
         return sb.toString().let {
             if (it.length > MAX_REPORT_CHARS) it.take(MAX_REPORT_CHARS) + "\n…(truncated)" else it
         }
