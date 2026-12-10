@@ -1114,8 +1114,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
             // Pair with the app on screen: the front-most task that is a
             // normal app (not a home screen or recents) and not hidden.
-            // Skip the dropped app and Smart Dock's own settings; if a home
-            // screen comes first, the user is on a home screen and there is
+            // Skip only the dropped app: Smart Dock's own settings is a
+            // real app window and a fine partner. If a home screen comes first, the user is on a home screen and there is
             // nothing to split with (One UI won't split a launcher, and
             // picking a background home task is what made moveToSideStage a
             // silent no-op).
@@ -1123,7 +1123,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             val partnerTask = run {
                 for (t in before) {
                     val pkg = pkgOf(t) ?: continue
-                    if (pkg == packageName || pkg == this.packageName) continue
+                    if (pkg == packageName) continue
                     val type = SplitScreen.activityType(t)
                     val isHome = pkg in homes || pkg == home ||
                             (type != null && type != SplitScreen.ACTIVITY_TYPE_STANDARD)
