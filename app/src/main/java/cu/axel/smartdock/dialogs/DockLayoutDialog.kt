@@ -37,7 +37,8 @@ class DockLayoutDialog(context: Context, asOverlay: Boolean = false) {
             )
             editor.putString("dock_activation_area", if (which == 2) "5" else "25")
             editor.putInt("dock_layout", which)
-            editor.putString("activation_method", if (which != 2) "handle" else "swipe")
+            // The pill replaced the floating handle: always the swipe/pill activation.
+            editor.putString("activation_method", "swipe")
             editor.putBoolean("show_notifications", which != 0)
             editor.putBoolean("enable_qs_pin", which != 2)
             editor.apply()

@@ -493,8 +493,6 @@
     <!-- Split screen, tiling strip, handle line, separate apps button -->
     <string name="split_on_edge_drop_title">拖曳到最邊緣時分割畫面</string>
     <string name="split_on_edge_drop_summary">將應用程式拖曳到螢幕最邊緣放開，即可與前景應用程式一起在 One UI 分割畫面中開啟。需要 Shizuku。</string>
-    <string name="tile_popups_title">並排彈出式視窗</string>
-    <string name="tile_popups_summary">拖曳到其他位置放開的應用程式會以彈出式視窗開啟，並排排列在可左右捲動的長條上。調整彈出式視窗大小即可拉寬其所在欄。需要 Shizuku。</string>
     <string name="show_handle_line_title">顯示小橫條</string>
     <string name="show_handle_line_summary">Dock 隱藏時，螢幕底部的小橫條可將其叫回：在其上向上滑動或輕觸即可</string>
     <string name="separate_apps_button_title">獨立的應用程式按鈕</string>
@@ -506,4 +504,7 @@
     <string name="pill_offset_title">小橫條距底部高度</string>
     <string name="pill_color_title">小橫條顏色</string>
     <string name="pill_color_summary">小橫條的顏色與不透明度</string>
+    <!-- Fold awareness -->
+    <string name="hide_on_cover_screen_title">在封面螢幕上隱藏</string>
+    <string name="hide_on_cover_screen_summary">Fold 闔上時隱藏 Dock 與小橫條；展開後重新顯示</string>
 </resources>

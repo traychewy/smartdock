@@ -68,7 +68,6 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.Animation
 import android.view.animation.AnimationUtils
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.EditText
@@ -135,8 +134,6 @@ import cu.axel.smartdock.utils.DragLaunch
 import cu.axel.smartdock.utils.DockResize
 import cu.axel.smartdock.utils.SurfaceStyle
 import cu.axel.smartdock.utils.SplitScreen
-import cu.axel.smartdock.utils.StripTiler
-import cu.axel.smartdock.widgets.StripScrollbar
 import java.util.concurrent.Executors
 import android.graphics.Color
 import android.view.ViewConfiguration
@@ -197,11 +194,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         const val PILL_MAX_OFFSET_DP = 48
         const val PILL_TOUCH_PAD_DP = 14
 
-        /** Show animation: slide up with a small overshoot. */
-        const val SHOW_ANIM_MS = 380L
+        /** Show animation: a plain slide up from below, no bounce. */
+        const val SHOW_ANIM_MS = 260L
         const val HIDE_ANIM_MS = 200L
-        const val BOUNCE_TENSION = 1.2f
-        const val BOUNCE_HEADROOM_DP = 10
+        const val SLIDE_DECELERATION = 1.6f
+
+        /** Room above the dock while animating (0: no overshoot to make room for). */
+        const val BOUNCE_HEADROOM_DP = 0
+
+        /** Below this smallest width (dp) the Fold is folded: cover screen. */
+        const val COVER_SCREEN_MAX_SW_DP = 600
+
+        /** Snap watcher sleeps after this long without window movement. */
+        const val SNAP_IDLE_MS = 3000L
 
         /** Split screen: wait for the dropped app's task, then let it settle. */
         const val SPLIT_WAIT_MS = 4000L
@@ -320,8 +325,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     // Scrolling tiling strip and its scrollbar, the separate apps button
     // and the handle line shown while the dock is collapsed.
-    private var stripTilerInstance: StripTiler? = null
-    private var stripScrollbar: StripScrollbar? = null
     private var appsOrb: ImageView? = null
     private var appsOrbContainer: FrameLayout? = null
     private var appsOrbX = 0
@@ -713,9 +716,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     override fun onDockAppClicked(app: DockApp, anchor: View) {
         val tasks = app.tasks
-        // A tiled pop-up scrolled out of view: bring its column on screen.
-        tasks.firstOrNull { it.id != -1 && stripTilerInstance?.contains(it.id) == true }
-            ?.let { stripTilerInstance?.reveal(it.id) }
         if (tasks.size == 1) {
             val taskId = tasks[0].id
             if (taskId == -1) {
@@ -939,11 +939,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 )
             }
         }
-        val pkg = dragPackage
-        if (pkg != null && stripTiler().isEnabled()) {
-            val preview = stripTiler().previewFor(pkg, x) ?: return null
-            return DropPlan.Tile(displayId, preview, x)
-        }
         val standard = AppUtils.makeLaunchBounds(context, "standard", dockHeight, displayId)
         val minBand = Utils.dpToPx(this, dragEdgeMinDp)
         val target = DragLaunch.targetFor(
@@ -990,9 +985,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** One UI split screen on [zone]'s side. */
         class Split(displayId: Int, preview: Rect, val zone: SnapZones.SnapZone) :
             DropPlan(displayId, preview)
-
-        /** Pop-up column in the scrolling strip, inserted by absolute [x]. */
-        class Tile(displayId: Int, preview: Rect, val x: Int) : DropPlan(displayId, preview)
 
         /** Plain floating window at [preview] (tiling off / no Shizuku). */
         class Floating(displayId: Int, preview: Rect) : DropPlan(displayId, preview)
@@ -1055,7 +1047,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 pkg != null && pkg != packageName && pkg != this.packageName && pkg != home
             }
             val partnerMode = partnerTask?.let { modes[it.taskId] }
-            val partner = partnerTask?.taskId?.takeIf { partnerMode == SplitScreen.MODE_FULLSCREEN }
+            val display = DeviceUtils.getDisplayBounds(context, plan.displayId)
+            // Mode unreadable on this build: a task covering the whole
+            // display is full screen for our purpose.
+            fun isFullscreen(mode: Int?, taskId: Int) = mode == SplitScreen.MODE_FULLSCREEN ||
+                    (mode == null && wrapper.getTaskBounds(taskId)?.let {
+                        it.width() >= display.width() && it.height() >= display.height()
+                    } == true)
+            val partner = partnerTask?.taskId?.takeIf { isFullscreen(partnerMode, it) }
             SplitScreen.log(
                 "partner: ${partnerTask?.let { "#${it.taskId} ${pkgOf(it)} ${SplitScreen.modeName(partnerMode)}" } ?: "none"}" +
                         (if (partnerTask != null && partner == null) " (not full screen: not moved)" else "") +
@@ -1088,7 +1087,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         "before move: partner ${SplitScreen.modeName(partnerModeNow)}, any split $anySplit, " +
                                 "dropped bounds ${wrapper.getTaskBounds(taskId)}"
                     )
-                    if (partnerModeNow != SplitScreen.MODE_FULLSCREEN || anySplit) {
+                    if (!isFullscreen(partnerModeNow, partner) || anySplit) {
                         SplitScreen.log("not safe to move: stopped")
                         return@execute
                     }
@@ -1098,11 +1097,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     SplitScreen.log("after (moved=$moved): " + after.joinToString { t ->
                         "#${t.taskId} ${SplitScreen.modeName(SplitScreen.windowingMode(t))} ${wrapper.getTaskBounds(t.taskId)}"
                     })
-                    collapseHandler.post {
-                        stripTilerInstance?.remove(taskId)
-                        stripTilerInstance?.remove(partner)
-                        updateRunningTasks()
-                    }
+                    collapseHandler.post { updateRunningTasks() }
                 } catch (t: Throwable) {
                     SplitScreen.log("failed: $t")
                 }
@@ -1173,82 +1168,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         null
     }
 
-    // ---- Scrolling tiling strip ----
-
-    private fun stripTiler(): StripTiler = stripTilerInstance ?: StripTiler(
-        this, sharedPreferences, { activityManagerWrapper },
-        { snapUsableArea(dockDisplayId()) }, { updateStripScrollbar() }
-    ).also { stripTilerInstance = it }
-
-    private fun launchIntoStrip(
-        packageName: String, app: App?, runningTask: AppTask?, plan: DropPlan.Tile,
-        pinnedShortcutOnly: Boolean
-    ) {
-        val tiler = stripTiler()
-        if (runningTask != null) {
-            activityManager.moveTaskToFront(runningTask.id, 0)
-            tiler.addTask(runningTask.id, packageName, plan.x, makePopup = true)
-            if (!isPinned && sharedPreferences.getBoolean("auto_pin", true)) pinDock()
-        } else {
-            val known = activityManagerWrapper?.getRunningTasks(64)?.map { it.taskId }?.toSet()
-                ?: emptySet()
-            if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
-                launchApp(
-                    "custom", packageName, null, app, plan.displayId,
-                    rememberMode = false, boundsOverride = plan.preview
-                )
-            tiler.addWhenLaunched(packageName, plan.x, known)
-        }
-        dockHandler.postDelayed({ updateRunningTasks() }, Timers.RUNNING_TASKS_REFRESH_MS)
-    }
-
-    /**
-     * Show, move or remove the strip's scrollbar: only while the strip is
-     * wider than the screen, just above the dock (or the handle line when
-     * the dock is collapsed).
-     */
-    private fun updateStripScrollbar() {
-        if (!::dockLayout.isInitialized) return
-        val tiler = stripTilerInstance
-        val usable = snapUsableArea(dockDisplayId())
-        val margin = Utils.dpToPx(context, 24)
-        val trackWidth = (usable?.width() ?: 0) - 2 * margin
-        val thumb = if (tiler != null && usable != null && trackWidth > 0 && tiler.isEnabled())
-            tiler.thumb(trackWidth) else null
-        if (thumb == null || usable == null) {
-            stripScrollbar?.let { removeOverlay(it) }
-            stripScrollbar = null
-            return
-        }
-        val bar = stripScrollbar ?: StripScrollbar(context).also { b ->
-            b.onTouchStarted = { lastOwnOverlayTouchAt = SystemClock.elapsedRealtime() }
-            b.onThumbDragged = { start, track -> stripTilerInstance?.scrollToThumb(start, track) }
-            stripScrollbar = b
-        }
-        val height = Utils.dpToPx(context, 20)
-        val x = usable.left + margin
-        val y = if (dockLayout.isVisible) dockReservedPx() + Utils.dpToPx(context, 2)
-        else collapsedHeightPx() + Utils.dpToPx(context, 2)
-        bar.setThumb(thumb.first, thumb.second)
-        val params = bar.layoutParams as? WindowManager.LayoutParams
-        // Thumb-only change (scrolling): the view redraws, no window relayout.
-        if (bar.isAttachedToWindow && params != null && params.width == trackWidth &&
-            params.height == height && params.x == x && params.y == y
-        ) return
-        val p = params ?: Utils.makeWindowParams(trackWidth, height, context, preferSecondaryDisplay)
-        p.width = trackWidth
-        p.height = height
-        p.gravity = Gravity.BOTTOM or Gravity.START
-        p.x = x
-        p.y = y
-        try {
-            if (bar.isAttachedToWindow) windowManager.updateViewLayout(bar, p)
-            else windowManager.addView(bar, p)
-        } catch (e: Exception) {
-            Log.e(packageName, "strip scrollbar failed: $e")
-        }
-    }
-
     private fun removeOverlay(view: View) {
         if (view.isAttachedToWindow) try {
             windowManager.removeView(view)
@@ -1307,7 +1226,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         orb.setPadding(pad, pad, pad, pad)
         val params = (container.layoutParams as? WindowManager.LayoutParams)
             ?: Utils.makeWindowParams(size, size + headroom, context, preferSecondaryDisplay)
-        val shown = dockLayout.isVisible && dock!!.isVisible
+        val shown = dockLayout.isVisible && dock!!.isVisible && !onCoverScreen
         params.width = size
         params.height = size + headroom
         params.gravity = Gravity.BOTTOM or Gravity.START
@@ -1347,7 +1266,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             orb.translationY = travel
             orb.animate().translationY(0f)
                 .setDuration(SHOW_ANIM_MS)
-                .setInterpolator(OvershootInterpolator(BOUNCE_TENSION))
+                .setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
                 .start()
         } else orb.animate().translationY(travel)
             .setDuration(HIDE_ANIM_MS)
@@ -1423,8 +1342,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     private fun isCollapsedToStrip() = ::dockLayout.isInitialized && dockLayout.isGone &&
-            dock?.isVisible == true &&
-            sharedPreferences.getString("activation_method", "swipe") == "swipe"
+            dock?.isVisible == true
 
     /**
      * Bring the collapsed dock back from a swipe up or a tap on the bottom
@@ -1437,8 +1355,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         showDock()
     }
 
-    private fun showHandleLine() = sharedPreferences.getBoolean("show_handle_line", true) &&
-            sharedPreferences.getString("activation_method", "swipe") == "swipe"
+    /**
+     * The pill is the only way to bring a hidden dock back now: the swipe
+     * strip and the floating handle were folded into it.
+     */
+    private fun showHandleLine() = true
 
     /** The line shows on the collapsed strip only. */
     private fun updateHandleLine() {
@@ -1468,9 +1389,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         when (plan) {
             is DropPlan.Split ->
                 return launchIntoSplit(packageName, app, runningTask, plan, pinnedShortcutOnly)
-
-            is DropPlan.Tile ->
-                return launchIntoStrip(packageName, app, runningTask, plan, pinnedShortcutOnly)
 
             is DropPlan.Floating -> {}
         }
@@ -1712,11 +1630,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        // Windows opened, closed, moved or refocused: let the tiling strip
-        // check its windows now rather than on its slow poll.
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        ) stripTilerInstance?.nudge()
+        // A window moved or resized: wake the snap-zone watcher (it sleeps
+        // while nothing moves).
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0
+        ) wakeSnapWatcher()
         if (!isPinned)
             return
 
@@ -2161,12 +2079,30 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var snapDragging = false
     private var snapAppliedAt = 0L
 
-    private fun startSnapWatcher() {
-        dockHandler.postDelayed({ snapTick() }, 300)
+    // The watcher used to poll every 200 ms forever, even with snap zones
+    // off. Now it only runs while snap zones are on and a window has moved
+    // in the last few seconds; window-bounds events wake it up again.
+    private val snapHandler = Handler(Looper.getMainLooper())
+    private var snapRunning = false
+
+    private fun startSnapWatcher() = wakeSnapWatcher()
+
+    private fun wakeSnapWatcher() {
+        if (snapRunning || onCoverScreen) return
+        if (!sharedPreferences.getBoolean("enable_snap_zones", false)) return
+        snapRunning = true
+        snapLastMoveAt = SystemClock.elapsedRealtime()
+        snapHandler.postDelayed({ snapTick() }, 120)
     }
 
     private fun snapTick() {
-        dockHandler.postDelayed({ snapTick() }, 200)
+        val idle = SystemClock.elapsedRealtime() - snapLastMoveAt > SNAP_IDLE_MS && !snapDragging
+        if (idle || !sharedPreferences.getBoolean("enable_snap_zones", false) || onCoverScreen) {
+            snapRunning = false
+            if (snapPreview != null) hideSnapPreview()
+            return
+        }
+        snapHandler.postDelayed({ snapTick() }, 200)
         val wrapper = activityManagerWrapper
         if (!::tasks.isInitialized || !sharedPreferences.getBoolean(
                 "enable_snap_zones", false
@@ -2370,8 +2306,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         dockHandler.removeCallbacksAndMessages(null)
         updateRunningTasks()
-        // Slide up from below with a small bounce (One UI 9.5 style); the
-        // separate apps button rises with it.
+        // Slide up from below; the separate apps button rises with it.
         dockLayout.clearAnimation()
         dockLayout.animate().cancel()
         dockLayout.translationY = (dockHeight + headroom).toFloat()
@@ -2381,11 +2316,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         animateAppsOrb(true)
         dockLayout.animate().translationY(0f)
             .setDuration(SHOW_ANIM_MS)
-            .setInterpolator(OvershootInterpolator(BOUNCE_TENSION))
+            .setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
             .withEndAction { settleDockWindow() }
             .start()
         scheduleDockCollapse()
-        updateStripScrollbar()
     }
 
     /** After the show animation: drop the bounce headroom. */
@@ -2431,8 +2365,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     override fun onAnimationStart(p1: Animation) {}
                     override fun onAnimationEnd(p1: Animation) {
                         dockLayout.visibility = View.GONE
-                        val activationMethod =
-                            sharedPreferences.getString("activation_method", "swipe")!!
+                        val activationMethod = "swipe"
                         if (activationMethod == "swipe") {
                             applyCollapsedGeometry()
                             updateHandleLine()
@@ -2441,8 +2374,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                             dockHandle!!.visibility = View.VISIBLE
                         }
                         updateAppsOrb()
-                        updateStripScrollbar()
-                        if (sharedPreferences.getBoolean("first_hide", true))
+                                        if (sharedPreferences.getBoolean("first_hide", true))
                             showFirstDockHideDialog(activationMethod)
                     }
 
@@ -3468,7 +3400,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateDockShape()
             applyDockWidth()
             updateAppsOrb()
-            stripTilerInstance?.relayout()
         }
         else if (preference == "dock_width") {
             if (!dockResizing) applyDockWidth()
@@ -3487,19 +3418,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         } else if (preference == "dock_bottom_offset") {
             applyDockOffset()
             updateAppsOrb()
-            stripTilerInstance?.relayout()
         } else if (preference == "separate_apps_button") {
             updateNavigationBar()
             applyDockWidth()
             updateAppsOrb()
+        } else if (preference == "enable_snap_zones") {
+            wakeSnapWatcher()
+        } else if (preference == "hide_on_cover_screen") {
+            applyCoverScreenState(resources.configuration)
         } else if (preference == "show_handle_line" || preference.startsWith("pill_")) {
             styleHandleLine()
             if (isCollapsedToStrip()) applyCollapsedGeometry()
             updateHandleLine()
-            updateStripScrollbar()
-        }
-        else if (preference == "tile_popups")
-            updateStripScrollbar()
+            }
         else if (preference == "handle_position")
             updateHandlePosition()
         else if (preference.startsWith("show_battery_level"))
@@ -3516,16 +3447,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     private fun updateDockTrigger() {
-        if (!isPinned) {
-            val height = sharedPreferences.getString("dock_activation_area", "10")!!.toInt()
-            dockLayoutParams.height = Utils.dpToPx(context, height)
-            windowManager.updateViewLayout(dock, dockLayoutParams)
-        }
+        if (!isPinned && ::dockLayout.isInitialized && dockLayout.isGone) applyCollapsedGeometry()
     }
 
     private fun updateActivationMethod() {
         if (!isPinned) {
-            val method = sharedPreferences.getString("activation_method", "swipe")
+            val method = "swipe"
             if (method == "swipe") {
                 dockHandle!!.visibility = View.GONE
                 updateDockTrigger()
@@ -3633,6 +3560,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // configuration, so nothing is lost by skipping the update here.
         if (!::context.isInitialized) return
 
+        // Folded / unfolded: the Fold's cover and main screens are the same
+        // display with a different size.
+        applyCoverScreenState(newConfig)
         orientation = newConfig.orientation
         orientationValue =
             if (orientation == Configuration.ORIENTATION_PORTRAIT) "" else "_landscape"
@@ -3644,7 +3574,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // changes.
         applyDockWidth()
         updateAppsOrb()
-        stripTilerInstance?.relayout()
         if (appMenuVisible)
             hideAppMenu()
     }
@@ -4333,9 +4262,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         hideSnapPreview()
         collapseHandler.removeCallbacksAndMessages(null)
         removeDragOverlays()
-        stripTilerInstance?.release()
         splitExecutor.shutdownNow()
-        for (v in listOf<View?>(stripScrollbar, appsOrbContainer)) {
+        for (v in listOf<View?>(appsOrbContainer)) {
             if (v != null && v.isAttachedToWindow) try {
                 windowManager.removeView(v)
             } catch (_: Exception) {
@@ -4355,6 +4283,47 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             NAV_LONG_ACTIONS[3] -> lockScreen()
             NAV_LONG_ACTIONS[4] -> performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
         }
+    }
+
+    // ---- Fold awareness ----
+    //
+    // On a Fold, closing the phone moves the same display to the narrow
+    // cover screen (smallest width well under 600 dp); opening it moves back
+    // to the tablet-sized main screen. Like the One UI taskbar, the dock
+    // belongs on the main screen: folded, it and everything around it
+    // (pill, apps button, app menu) are hidden and let touches through;
+    // unfolded, they come back laid out for the main screen.
+
+    private var onCoverScreen = false
+
+    private fun isCoverScreen(config: Configuration) =
+        sharedPreferences.getBoolean("hide_on_cover_screen", true) &&
+                config.smallestScreenWidthDp in 1 until COVER_SCREEN_MAX_SW_DP
+
+    private fun applyCoverScreenState(config: Configuration) {
+        if (dock == null || !::dockLayoutParams.isInitialized) return
+        val cover = isCoverScreen(config)
+        if (cover == onCoverScreen) return
+        onCoverScreen = cover
+        if (cover) {
+            if (appMenuVisible) hideAppMenu()
+            dismissAppContextMenus()
+            removeDragOverlays()
+            hideSnapPreview()
+            dock!!.visibility = View.GONE
+            dockLayoutParams.flags =
+                dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            dock!!.visibility = View.VISIBLE
+            dockLayoutParams.flags =
+                dockLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            if (dockLayout.isGone) applyCollapsedGeometry() else applyDockWidth(update = false)
+        }
+        try {
+            windowManager.updateViewLayout(dock, dockLayoutParams)
+        } catch (_: Exception) {
+        }
+        updateAppsOrb()
     }
 
     private fun createViews(preferSecondary: Boolean = preferSecondaryDisplay) {
@@ -4380,6 +4349,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             notificationLayout!!.notificationLayoutParams
         )
         applyTheme()
+        // Started while folded: hide on the cover screen straight away.
+        applyCoverScreenState(resources.configuration)
     }
 
     private fun createDock() {

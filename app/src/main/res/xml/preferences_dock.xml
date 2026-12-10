@@ -96,39 +96,29 @@
             android:summary="@string/split_on_edge_drop_summary"
             android:title="@string/split_on_edge_drop_title" />
 
-        <SwitchPreferenceCompat
-            android:defaultValue="true"
-            android:dependency="drag_to_launch"
-            android:key="tile_popups"
-            android:summary="@string/tile_popups_summary"
-            android:title="@string/tile_popups_title" />
 
         <SwitchPreferenceCompat
             android:defaultValue="true"
-            android:key="show_handle_line"
-            android:summary="@string/show_handle_line_summary"
-            android:title="@string/show_handle_line_title" />
+            android:key="hide_on_cover_screen"
+            android:summary="@string/hide_on_cover_screen_summary"
+            android:title="@string/hide_on_cover_screen_title" />
 
         <cu.axel.smartdock.preferences.SliderPreference
             android:defaultValue="120"
-            android:dependency="show_handle_line"
             android:key="pill_width"
             android:title="@string/pill_width_title" />
 
         <cu.axel.smartdock.preferences.SliderPreference
             android:defaultValue="4"
-            android:dependency="show_handle_line"
             android:key="pill_thickness"
             android:title="@string/pill_thickness_title" />
 
         <cu.axel.smartdock.preferences.SliderPreference
             android:defaultValue="4"
-            android:dependency="show_handle_line"
             android:key="pill_offset"
             android:title="@string/pill_offset_title" />
 
         <Preference
-            android:dependency="show_handle_line"
             android:key="pill_color"
             android:summary="@string/pill_color_summary"
             android:title="@string/pill_color_title" />

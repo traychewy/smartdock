@@ -193,14 +193,13 @@ class DockPreferences : PreferenceFragmentCompat() {
                 }
             }
         })
-        val activationMethod = findPreference<Preference>("activation_method")
-        activationMethod!!.setOnPreferenceChangeListener { _, newValue ->
-            handleOpacity.isVisible = newValue.toString() == "handle"
-            activationArea.isVisible = newValue.toString() == "swipe"
-            handlePosition.isVisible = handleOpacity.isVisible
-            handleOffset.isVisible = handleOpacity.isVisible
-            true
-        }
+        // The swipe strip and the floating handle were replaced by the pill:
+        // their settings stay defined (older settings files) but are hidden.
+        findPreference<Preference>("activation_method")!!.isVisible = false
+        activationArea.isVisible = false
+        handleOpacity.isVisible = false
+        handlePosition.isVisible = false
+        handleOffset.isVisible = false
     }
 
     private fun showAutopinDialog(context: Context) {
