@@ -14,6 +14,7 @@ import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
+import android.util.Log
 import android.os.UserManager
 import android.view.Display
 import androidx.appcompat.content.res.AppCompatResources
@@ -215,10 +216,16 @@ object AppUtils {
     ): ArrayList<AppTask> {
         val tasksInfo =
             iActivityManager?.getRunningTasks(max) ?: activityManager.getRunningTasks(max)
-        if (!tasksInfo.isNullOrEmpty())
-            currentApp = tasksInfo.first().baseActivity!!.packageName
-        val getWindowingModeMethod =
+        // Newer frameworks list tasks with no activity (desks, empty root
+        // tasks): never assume baseActivity/topActivity are there.
+        tasksInfo.firstOrNull { it.baseActivity != null }?.let {
+            currentApp = it.baseActivity!!.packageName
+        }
+        val getWindowingModeMethod = try {
             ActivityManager.RunningTaskInfo::class.java.getMethod("getWindowingMode")
+        } catch (_: Throwable) {
+            null
+        }
         // displayId is not public API until API 37 (the getter) / never (the
         // field): read it through reflection, the same way windowingMode is
         // read, falling back to the default display. A ROM without the field
@@ -231,6 +238,7 @@ object AppUtils {
         val appTasks = ArrayList<AppTask>()
         for (taskInfo in tasksInfo) {
             try {
+                if (taskInfo.baseActivity == null || taskInfo.topActivity == null) continue
                 //Exclude systemui, launcher and other system apps from the tasklist
                 if (taskInfo.baseActivity!!.packageName.contains("com.android.systemui") || taskInfo.baseActivity!!.packageName.contains(
                         "com.google.android.packageinstaller"
@@ -253,7 +261,11 @@ object AppUtils {
                             .loadLabel(packageManager).toString(),
                         taskInfo.topActivity!!.packageName,
                         packageManager.getActivityIcon(taskInfo.topActivity!!),
-                        getWindowingModeMethod.invoke(taskInfo) as Int,
+                        try {
+                            getWindowingModeMethod?.invoke(taskInfo) as? Int
+                        } catch (_: Throwable) {
+                            null
+                        } ?: SplitScreen.windowingMode(taskInfo) ?: SplitScreen.MODE_FULLSCREEN,
                         try {
                             displayIdField?.getInt(taskInfo) ?: UNKNOWN_DISPLAY
                         } catch (_: Exception) {
@@ -262,6 +274,9 @@ object AppUtils {
                     )
                 )
             } catch (_: PackageManager.NameNotFoundException) {
+            } catch (t: Throwable) {
+                // One odd task must not drop the whole list.
+                Log.w("SmartDock", "skipping task ${taskInfo.id}: $t")
             }
         }
         return appTasks

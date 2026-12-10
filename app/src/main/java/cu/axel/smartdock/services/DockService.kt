@@ -137,6 +137,7 @@ import cu.axel.smartdock.utils.SplitScreen
 import java.util.concurrent.Executors
 import android.graphics.Color
 import android.view.ViewConfiguration
+import android.view.VelocityTracker
 import kotlin.math.hypot
 import cu.axel.smartdock.utils.CrashLog
 import cu.axel.smartdock.utils.DockServiceState
@@ -208,6 +209,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** Snap watcher sleeps after this long without window movement. */
         const val SNAP_IDLE_MS = 3000L
         const val WRAPPER_RETRY_MS = 2000L
+        // Share of the dock's height the pill must be dragged to keep it.
+        const val PILL_DRAG_COMMIT = 0.35f
         const val WRAPPER_DEAD_RETRY_MS = 30000L
 
         /** Split screen: wait for the dropped app's task, then let it settle. */
@@ -348,6 +351,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var handleLine: View? = null
     private var collapsedDownX = 0f
     private var collapsedDownY = 0f
+    // Pill drag: the dock follows the finger up from the pill.
+    private var pillDragging = false
+    private var runningTasksFailed = false
+    private var pillDragTravel = 0f
+    private var pillVelocity: VelocityTracker? = null
     private val splitExecutor = Executors.newSingleThreadExecutor()
     // Labels of the deep shortcuts currently listed in the pin-shortcut
     // submenu; lets the click handler tell shortcut entries apart from
@@ -2350,6 +2358,18 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     private fun showDock() {
+        prepareDockShow()
+        animateAppsOrb(true)
+        finishDockShow()
+    }
+
+    /**
+     * Grow the window back from the pill to the full dock, with the dock
+     * parked just below its resting place (out of sight); returns how far
+     * below. Shared by [showDock] and the pill drag, where the finger then
+     * moves the dock up.
+     */
+    private fun prepareDockShow(): Float {
         //User interaction wins over a pending screenshot restore (#266)
         screenshotRestorePending = false
         //Hack to hide the dock on the lockscreen at boot
@@ -2367,20 +2387,82 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         dockHandler.removeCallbacksAndMessages(null)
         updateRunningTasks()
-        // Slide up from below; the separate apps button rises with it.
         dockLayout.clearAnimation()
         dockLayout.animate().cancel()
-        dockLayout.translationY = (dockHeight + headroom).toFloat()
+        handleLine?.animate()?.cancel()
+        val travel = (dockHeight + headroom).toFloat()
+        dockLayout.translationY = travel
         dockLayout.visibility = View.VISIBLE
         updateHandleLine()
         updateAppsOrb()
-        animateAppsOrb(true)
+        return travel
+    }
+
+    /** Slide the dock (and apps button) from wherever they are to rest. */
+    private fun finishDockShow() {
         dockLayout.animate().translationY(0f)
             .setDuration(SHOW_ANIM_MS)
             .setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
             .withEndAction { settleDockWindow() }
             .start()
+        appsOrb?.animate()?.translationY(0f)
+            ?.setDuration(SHOW_ANIM_MS)
+            ?.setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
+            ?.start()
         scheduleDockCollapse()
+    }
+
+    /** Back to the pill after a drag that did not go far enough. */
+    private fun cancelDockShow() {
+        val travel = pillDragTravel
+        appsOrb?.animate()?.translationY(travel)?.setDuration(HIDE_ANIM_MS)
+            ?.setInterpolator(DecelerateInterpolator())?.start()
+        dockLayout.animate().translationY(travel)
+            .setDuration(HIDE_ANIM_MS)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                dockLayout.visibility = View.GONE
+                dockLayout.translationY = 0f
+                dock?.setPadding(0, 0, 0, 0)
+                applyCollapsedGeometry()
+                updateHandleLine()
+                updateAppsOrb()
+                animatePillIn()
+            }
+            .start()
+    }
+
+    /** The pill rises into place from below the screen edge. */
+    private fun animatePillIn() {
+        val line = handleLine ?: return
+        if (!line.isVisible) return
+        line.animate().cancel()
+        line.translationY = collapsedHeightPx().toFloat()
+        line.animate().translationY(0f)
+            .setDuration(SHOW_ANIM_MS)
+            .setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
+            .start()
+    }
+
+    /** Finger moved [dy] px up from the pill: start following once past slop. */
+    private fun onPillDrag(dy: Float) {
+        if (!pillDragging) {
+            if (dy < ViewConfiguration.get(context).scaledTouchSlop) return
+            pillDragging = true
+            dock?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            pillDragTravel = prepareDockShow()
+        }
+        val t = (pillDragTravel - dy).coerceIn(0f, pillDragTravel)
+        dockLayout.translationY = t
+        appsOrb?.translationY = t
+    }
+
+    /** Finger lifted: finish if it went far or fast enough, else back to the pill. */
+    private fun endPillDrag(dy: Float, upVelocity: Float) {
+        pillDragging = false
+        val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity * 2
+        if (dy > pillDragTravel * PILL_DRAG_COMMIT || upVelocity > minFling) finishDockShow()
+        else cancelDockShow()
     }
 
     /** After the show animation: drop the bounce headroom. */
@@ -2430,6 +2512,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         if (activationMethod == "swipe") {
                             applyCollapsedGeometry()
                             updateHandleLine()
+                            animatePillIn()
                         } else {
                             dock!!.visibility = View.GONE
                             dockHandle!!.visibility = View.VISIBLE
@@ -3575,15 +3658,20 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // the same way.
         val maxTasks = if (nApps > 0) nApps else MAX_RUNNING_TASKS
         if (systemApp || (DeviceUtils.hasShizukuPermission() && activityManagerWrapper?.isAlive() == true)) {
-            if (systemApp) {
-                tasks = AppUtils.getRunningTasks(activityManager, null, packageManager, maxTasks)
-            } else {
-                tasks = AppUtils.getRunningTasks(
+            tasks = try {
+                AppUtils.getRunningTasks(
                     activityManager,
-                    activityManagerWrapper,
+                    if (systemApp) null else activityManagerWrapper,
                     packageManager,
                     maxTasks
                 )
+            } catch (t: Throwable) {
+                // A framework whose task info no longer matches what the
+                // list expects must not take the dock down: log it once
+                // and use the usage-stats list instead.
+                if (!runningTasksFailed) CrashLog.log("RunningTasks", t)
+                runningTasksFailed = true
+                AppUtils.getRecentTasks(context, maxTasks)
             }
             for (j in 1..tasks.size) {
                 val task = tasks[tasks.size - j]
@@ -4277,21 +4365,39 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             if (view === dock) onDockOutsideTouch()
             return false
         }
-        if (view === dock && ::dockLayout.isInitialized && dockLayout.isGone) {
-            // Collapsed: the window is the bottom strip with the handle line.
-            // Keep the whole gesture (so a swipe up is seen) and treat a tap
-            // as "show the dock".
-            gestureDetector.onTouchEvent(motionEvent)
+        if (view === dock && ::dockLayout.isInitialized && (pillDragging || dockLayout.isGone)) {
+            // Collapsed: the window is the pill. Dragging up pulls the dock
+            // up under the finger; a tap brings it back.
+            val dy = collapsedDownY - motionEvent.rawY
             when (motionEvent.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     collapsedDownX = motionEvent.rawX
                     collapsedDownY = motionEvent.rawY
+                    pillDragging = false
+                    pillVelocity?.recycle()
+                    pillVelocity = VelocityTracker.obtain()
+                    pillVelocity?.addMovement(motionEvent)
                 }
 
-                MotionEvent.ACTION_UP -> {
-                    val slop = ViewConfiguration.get(context).scaledTouchSlop
-                    if (hypot(motionEvent.rawX - collapsedDownX, motionEvent.rawY - collapsedDownY) < slop)
-                        summonDock()
+                MotionEvent.ACTION_MOVE -> {
+                    pillVelocity?.addMovement(motionEvent)
+                    onPillDrag(dy)
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pillVelocity?.addMovement(motionEvent)
+                    pillVelocity?.computeCurrentVelocity(1000)
+                    val upVelocity = -(pillVelocity?.yVelocity ?: 0f)
+                    pillVelocity?.recycle()
+                    pillVelocity = null
+                    if (pillDragging) {
+                        endPillDrag(if (motionEvent.actionMasked == MotionEvent.ACTION_CANCEL) 0f else dy, upVelocity)
+                    } else if (motionEvent.actionMasked == MotionEvent.ACTION_UP) {
+                        val slop = ViewConfiguration.get(context).scaledTouchSlop
+                        if (hypot(motionEvent.rawX - collapsedDownX, dy) < slop) summonDock()
+                        else if (upVelocity > ViewConfiguration.get(context).scaledMinimumFlingVelocity)
+                            summonDock()
+                    }
                 }
             }
             return true
