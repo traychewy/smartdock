@@ -39,6 +39,7 @@ object DiagnosticsBuilder {
         sb.appendLine("ActivityManager:  ${alive(DockServiceState.activityManagerWrapper?.isAlive())}")
         sb.appendLine("WifiManager:      ${alive(DockServiceState.wifiManagerWrapper?.isAlive())}")
         sb.appendLine("BluetoothManager: ${alive(DockServiceState.bluetoothManagerWrapper?.isAlive())}")
+        sb.appendLine("Last build:       ${DockServiceState.wrapperStatus}")
         sb.appendLine()
 
         sb.appendLine("== Permissions / privileges ==")

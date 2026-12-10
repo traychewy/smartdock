@@ -39,11 +39,16 @@ object DockServiceState {
     @Volatile
     var bluetoothManagerWrapper: BluetoothManagerWrapper? = null
 
+    /** Last wrapper build attempt: when, and why it failed if it did. */
+    @Volatile
+    var wrapperStatus: String = "never attempted"
+
     /** Clear all state. Called from DockService.onDestroy. */
     fun reset() {
         isRunning = false
         activityManagerWrapper = null
         wifiManagerWrapper = null
         bluetoothManagerWrapper = null
+        wrapperStatus = "never attempted"
     }
 }

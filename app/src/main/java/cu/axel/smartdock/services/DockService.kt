@@ -207,6 +207,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
         /** Snap watcher sleeps after this long without window movement. */
         const val SNAP_IDLE_MS = 3000L
+        const val WRAPPER_RETRY_MS = 2000L
+        const val WRAPPER_DEAD_RETRY_MS = 30000L
 
         /** Split screen: wait for the dropped app's task, then let it settle. */
         const val SPLIT_WAIT_MS = 4000L
@@ -238,9 +240,24 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var bluetoothButton: ImageView? = null
     private var wifiButton: ImageView? = null
     private var notificationsLv: RecyclerView? = null
-    private var wifiManagerWrapper: WifiManagerWrapper? = null
-    private var bluetoothManagerWrapper: BluetoothManagerWrapper? = null
-    private var activityManagerWrapper: ActivityManagerWrapper? = null
+    // Shizuku wrappers heal themselves: reading one rebuilds it (at most
+    // every WRAPPER_RETRY_MS) when it is missing or dead but Shizuku is up.
+    // onCreate often runs before Shizuku hands over its binder, and the
+    // binder-received callback could be missed, which left every wrapper
+    // null for the whole session (no split, resize, force stop or Wi-Fi).
+    private var wifiWrapperField: WifiManagerWrapper? = null
+    private var bluetoothWrapperField: BluetoothManagerWrapper? = null
+    private var activityWrapperField: ActivityManagerWrapper? = null
+    private var lastWrapperAttempt = 0L
+    private var wifiManagerWrapper: WifiManagerWrapper?
+        get() { ensureWrappers(); return wifiWrapperField }
+        set(value) { wifiWrapperField = value }
+    private var bluetoothManagerWrapper: BluetoothManagerWrapper?
+        get() { ensureWrappers(); return bluetoothWrapperField }
+        set(value) { bluetoothWrapperField = value }
+    private var activityManagerWrapper: ActivityManagerWrapper?
+        get() { ensureWrappers(); return activityWrapperField }
+        set(value) { activityWrapperField = value }
     private var orientationValue: String = ""
     private var orientation = -1
     private lateinit var sharedPreferences: SharedPreferences
@@ -394,15 +411,40 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
         //Shizuku stuff
         initWrappers()
-        Shizuku.addBinderReceivedListener {
-            initWrappers()
-        }
-        Shizuku.addBinderDeadListener {
-            destroyWrappers()
-        }
+        // Sticky: also fires if the binder arrived before this listener
+        // was added (the race that left the wrappers null).
+        Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceived)
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionResult)
+        Shizuku.addBinderDeadListener(shizukuBinderDead)
     }
 
+    private val shizukuBinderReceived = Shizuku.OnBinderReceivedListener { initWrappers() }
+    private val shizukuBinderDead = Shizuku.OnBinderDeadListener { destroyWrappers() }
+    private val shizukuPermissionResult =
+        Shizuku.OnRequestPermissionResultListener { _, result ->
+            if (result == PackageManager.PERMISSION_GRANTED) initWrappers()
+        }
+
+    /** Rebuild missing or dead wrappers, throttled; cheap when all are alive. */
+    private fun ensureWrappers() {
+        val now = SystemClock.uptimeMillis()
+        // Missing wrappers (Shizuku not ready yet) retry quickly; wrappers
+        // that were built but report dead retry slowly, so a device where
+        // one never links does not rebuild it every couple of seconds.
+        val missing = activityWrapperField == null || wifiWrapperField == null ||
+                bluetoothWrapperField == null
+        if (now - lastWrapperAttempt < if (missing) WRAPPER_RETRY_MS else WRAPPER_DEAD_RETRY_MS) return
+        val healthy = activityWrapperField?.isAlive() == true &&
+                wifiWrapperField?.isAlive() == true &&
+                bluetoothWrapperField?.isAlive() == true
+        if (healthy) return
+        lastWrapperAttempt = now
+        initWrappers()
+    }
+
+    @Synchronized
     private fun destroyWrappers() {
+        DockServiceState.wrapperStatus = "Shizuku binder died at ${java.util.Date()}"
         activityManagerWrapper = null
         wifiManagerWrapper = null
         bluetoothManagerWrapper = null
@@ -411,8 +453,16 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         DockServiceState.bluetoothManagerWrapper = null
     }
 
+    @Synchronized
     private fun initWrappers() {
-        if (DeviceUtils.hasShizukuPermission()) {
+        lastWrapperAttempt = SystemClock.uptimeMillis()
+        val ping = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        if (!DeviceUtils.hasShizukuPermission()) {
+            DockServiceState.wrapperStatus =
+                "not built at ${java.util.Date()}: Shizuku binder ${if (ping) "up" else "not ready"}, " +
+                        "permission ${if (ping) DeviceUtils.hasShizukuPermission() else "unknown"}"
+        } else {
+            val failures = mutableListOf<String>()
             // Each wrapper links against hidden framework classes at
             // verification time (IActivityManager$Stub.asInterface and
             // friends). On frameworks where those references stopped
@@ -424,27 +474,36 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             // Build each one on its own and catch Throwable: a wrapper that
             // cannot come up degrades its own features instead of killing
             // the dock.
-            try {
-                activityManagerWrapper = ActivityManagerWrapper()
+            if (activityWrapperField?.isAlive() != true) try {
+                activityWrapperField = ActivityManagerWrapper()
+                if (activityWrapperField?.isAlive() != true) failures += "ActivityManager came up dead"
             } catch (t: Throwable) {
+                activityWrapperField = null
+                failures += "ActivityManager: $t"
                 CrashLog.log("ActivityManagerWrapper", t)
             }
-            try {
-                wifiManagerWrapper = WifiManagerWrapper()
+            if (wifiWrapperField?.isAlive() != true) try {
+                wifiWrapperField = WifiManagerWrapper()
             } catch (t: Throwable) {
+                wifiWrapperField = null
+                failures += "Wifi: $t"
                 CrashLog.log("WifiManagerWrapper", t)
             }
-            try {
-                bluetoothManagerWrapper = BluetoothManagerWrapper()
+            if (bluetoothWrapperField?.isAlive() != true) try {
+                bluetoothWrapperField = BluetoothManagerWrapper()
             } catch (t: Throwable) {
+                bluetoothWrapperField = null
+                failures += "Bluetooth: $t"
                 CrashLog.log("BluetoothManagerWrapper", t)
             }
+            DockServiceState.wrapperStatus = "built at ${java.util.Date()}" +
+                    if (failures.isEmpty()) "" else "; " + failures.joinToString("; ")
         }
         // Mirror wrapper state into DockServiceState so the diagnostics
         // panel can read isAlive() without reaching into the service.
-        DockServiceState.activityManagerWrapper = activityManagerWrapper
-        DockServiceState.wifiManagerWrapper = wifiManagerWrapper
-        DockServiceState.bluetoothManagerWrapper = bluetoothManagerWrapper
+        DockServiceState.activityManagerWrapper = activityWrapperField
+        DockServiceState.wifiManagerWrapper = wifiWrapperField
+        DockServiceState.bluetoothManagerWrapper = bluetoothWrapperField
     }
 
     override fun onServiceConnected() {
@@ -1006,12 +1065,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         pinnedShortcutOnly: Boolean
     ) {
         val position = DragLaunch.splitPositionFor(plan.zone)
-        val wrapper = activityManagerWrapper
+        // Don't wait for the throttle here: try a rebuild right now.
+        if (activityWrapperField?.isAlive() != true) initWrappers()
+        val wrapper = activityWrapperField
         SplitScreen.beginAttempt("edge drop: $packageName, zone ${plan.zone}, side $position")
         try {
             if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
                 SplitScreen.log(
-                    "no Shizuku (wrapper ${wrapper != null}, alive ${wrapper?.isAlive()}, " +
+                    "no Shizuku [${DockServiceState.wrapperStatus}] (wrapper ${wrapper != null}, alive ${wrapper?.isAlive()}, " +
                             "permission ${DeviceUtils.hasShizukuPermission()}): LAUNCH_ADJACENT"
                 )
                 launchAdjacent(packageName, app)
@@ -4242,6 +4303,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     override fun onDestroy() {
         isRunning = false
         DockServiceState.reset()
+        Shizuku.removeBinderReceivedListener(shizukuBinderReceived)
+        Shizuku.removeBinderDeadListener(shizukuBinderDead)
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionResult)
         sharedPreferences.unregisterOnSharedPreferenceChangeListener(this)
         // Unregister every registered receiver: a recreated service left the
         // anonymous ones registered, leaking (and double-firing) them.
