@@ -121,6 +121,26 @@ object DeviceUtils {
         }
     }
 
+    /**
+     * Like [runViaShizuku], but keeps everything for diagnostics:
+     * (exit code, stdout, stderr). Exit code -1 = could not run at all.
+     */
+    fun runViaShizukuVerbose(command: String): Triple<Int, String, String> {
+        if (!hasShizukuPermission()) return Triple(-1, "", "no Shizuku permission")
+        return try {
+            val service = IShizukuService.Stub.asInterface(Shizuku.getBinder())
+                ?: return Triple(-1, "", "no Shizuku binder")
+            val process = service.newProcess(arrayOf("sh", "-c", command), null, null)
+            val output = ParcelFileDescriptor.AutoCloseInputStream(process.inputStream)
+                .bufferedReader().use { it.readText() }
+            val error = ParcelFileDescriptor.AutoCloseInputStream(process.errorStream)
+                .bufferedReader().use { it.readText() }
+            Triple(process.waitFor(), output, error)
+        } catch (e: Exception) {
+            Triple(-1, "", e.toString())
+        }
+    }
+
     fun softReboot() {
         runAsRoot("setprop ctl.restart zygote")
     }

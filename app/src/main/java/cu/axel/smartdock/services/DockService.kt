@@ -446,6 +446,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // Survey Samsung's multi-window classes for the diagnostics panel
+        // (slow: reads the boot class path), off the main thread.
+        splitExecutor.execute { SplitScreen.collectApiReport() }
         isRunning = true
         DockServiceState.isRunning = true
         Utils.startupTime = System.currentTimeMillis()
@@ -1013,16 +1016,25 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     ) {
         val position = DragLaunch.splitPositionFor(plan.zone)
         val wrapper = activityManagerWrapper
+        SplitScreen.beginAttempt("edge drop: $packageName, zone ${plan.zone}, side $position")
         if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
+            SplitScreen.log(
+                "no Shizuku (wrapper ${wrapper != null}, alive ${wrapper?.isAlive()}, " +
+                        "permission ${DeviceUtils.hasShizukuPermission()}): LAUNCH_ADJACENT fallback"
+            )
             launchAdjacent(packageName, app)
             return
         }
         val home = homePackage()
         val before = wrapper.getRunningTasks(16)
+        SplitScreen.log("home $home; tasks before: " + before.take(6).joinToString { t ->
+            "#${t.taskId} ${t.topActivity?.packageName ?: t.baseActivity?.packageName}"
+        })
         val partner = before.firstOrNull { task ->
             val pkg = task.topActivity?.packageName ?: task.baseActivity?.packageName
             pkg != null && pkg != packageName && pkg != this.packageName && pkg != home
         }?.taskId
+        SplitScreen.log("partner: ${partner ?: "none"}; running task of dropped app: ${runningTask?.id ?: "none"}")
         val knownIds = before.map { it.taskId }.toSet()
 
         if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
@@ -1032,14 +1044,21 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val existingId = runningTask?.id
         splitExecutor.execute {
             val taskId = existingId ?: waitForNewTask(wrapper, packageName, knownIds)
+            SplitScreen.log("dropped app task: ${taskId ?: "not found"}")
             if (taskId == null) return@execute
             // Let the launch settle before the shell reparents tasks.
             Thread.sleep(SPLIT_SETTLE_MS)
+            SplitScreen.log(
+                "bounds: dropped ${wrapper.getTaskBounds(taskId)}, partner ${partner?.let { wrapper.getTaskBounds(it) }}"
+            )
             val moved = when {
                 SplitScreen.isSplitActive() -> SplitScreen.moveToSideStage(taskId, position)
                 partner != null -> SplitScreen.moveToSideStage(partner, 1 - position)
                 else -> null
             }
+            // What One UI reports afterwards.
+            Thread.sleep(700)
+            SplitScreen.log("after: split active ${SplitScreen.isSplitActive()}; bounds: dropped ${wrapper.getTaskBounds(taskId)}, partner ${partner?.let { wrapper.getTaskBounds(it) }}")
             collapseHandler.post {
                 stripTilerInstance?.remove(taskId)
                 partner?.let { stripTilerInstance?.remove(it) }

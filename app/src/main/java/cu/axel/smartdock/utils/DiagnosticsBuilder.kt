@@ -51,6 +51,14 @@ object DiagnosticsBuilder {
         sb.appendLine("Status: ${SurfaceStyle.status}")
         sb.appendLine()
 
+        sb.appendLine("== Split screen (last edge drop) ==")
+        sb.appendLine(SplitScreen.lastAttempt)
+        sb.appendLine()
+
+        sb.appendLine("== Samsung multi-window API ==")
+        sb.appendLine(SplitScreen.apiReport ?: "not collected yet (the dock service collects it when it starts)")
+        sb.appendLine()
+
         sb.appendLine("== Displays ==")
         val displays = DeviceUtils.getDisplays(context)
         if (displays.isEmpty()) sb.appendLine("  (none)")
