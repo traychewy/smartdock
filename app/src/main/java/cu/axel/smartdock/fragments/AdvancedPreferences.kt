@@ -25,6 +25,7 @@ import cu.axel.smartdock.preferences.SliderPreference
 import cu.axel.smartdock.utils.CrashLog
 import cu.axel.smartdock.utils.DeviceUtils
 import cu.axel.smartdock.utils.DiagnosticsBuilder
+import cu.axel.smartdock.utils.SplitScreen
 import cu.axel.smartdock.utils.UpdateChecker
 import cu.axel.smartdock.utils.Utils
 
@@ -95,6 +96,8 @@ class AdvancedPreferences : PreferenceFragmentCompat() {
         // permissions + displays + framework + last crash) shown in a dialog
         // and shareable via ACTION_SEND so a bug report carries context.
         findPreference<Preference>("view_diagnostics")!!.setOnPreferenceClickListener {
+            // Starts the (slow, background) multi-window survey on first open.
+            SplitScreen.collectApiReportAsync()
             val text = DiagnosticsBuilder.build(requireContext())
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.diagnostics_panel_title)

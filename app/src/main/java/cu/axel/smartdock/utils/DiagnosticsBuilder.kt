@@ -56,7 +56,11 @@ object DiagnosticsBuilder {
         sb.appendLine()
 
         sb.appendLine("== Samsung multi-window API ==")
-        sb.appendLine(SplitScreen.apiReport ?: "not collected yet (the dock service collects it when it starts)")
+        sb.appendLine(
+            SplitScreen.apiReport ?: if (SplitScreen.isCollecting)
+                "still collecting: close and reopen the diagnostics in a few seconds"
+            else "not collected yet"
+        )
         sb.appendLine()
 
         sb.appendLine("== Displays ==")

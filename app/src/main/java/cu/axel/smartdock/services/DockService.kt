@@ -446,9 +446,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // Survey Samsung's multi-window classes for the diagnostics panel
-        // (slow: reads the boot class path), off the main thread.
-        splitExecutor.execute { SplitScreen.collectApiReport() }
+        // Split-screen attempt log survives restarts (diagnostics panel).
+        SplitScreen.init(this)
         isRunning = true
         DockServiceState.isRunning = true
         Utils.startupTime = System.currentTimeMillis()
@@ -1017,55 +1016,99 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val position = DragLaunch.splitPositionFor(plan.zone)
         val wrapper = activityManagerWrapper
         SplitScreen.beginAttempt("edge drop: $packageName, zone ${plan.zone}, side $position")
-        if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
-            SplitScreen.log(
-                "no Shizuku (wrapper ${wrapper != null}, alive ${wrapper?.isAlive()}, " +
-                        "permission ${DeviceUtils.hasShizukuPermission()}): LAUNCH_ADJACENT fallback"
-            )
-            launchAdjacent(packageName, app)
-            return
-        }
-        val home = homePackage()
-        val before = wrapper.getRunningTasks(16)
-        SplitScreen.log("home $home; tasks before: " + before.take(6).joinToString { t ->
-            "#${t.taskId} ${t.topActivity?.packageName ?: t.baseActivity?.packageName}"
-        })
-        val partner = before.firstOrNull { task ->
-            val pkg = task.topActivity?.packageName ?: task.baseActivity?.packageName
-            pkg != null && pkg != packageName && pkg != this.packageName && pkg != home
-        }?.taskId
-        SplitScreen.log("partner: ${partner ?: "none"}; running task of dropped app: ${runningTask?.id ?: "none"}")
-        val knownIds = before.map { it.taskId }.toSet()
-
-        if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
-        else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
-            launchPlain(packageName, app, plan.displayId)
-
-        val existingId = runningTask?.id
-        splitExecutor.execute {
-            val taskId = existingId ?: waitForNewTask(wrapper, packageName, knownIds)
-            SplitScreen.log("dropped app task: ${taskId ?: "not found"}")
-            if (taskId == null) return@execute
-            // Let the launch settle before the shell reparents tasks.
-            Thread.sleep(SPLIT_SETTLE_MS)
-            SplitScreen.log(
-                "bounds: dropped ${wrapper.getTaskBounds(taskId)}, partner ${partner?.let { wrapper.getTaskBounds(it) }}"
-            )
-            val moved = when {
-                SplitScreen.isSplitActive() -> SplitScreen.moveToSideStage(taskId, position)
-                partner != null -> SplitScreen.moveToSideStage(partner, 1 - position)
-                else -> null
+        try {
+            if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
+                SplitScreen.log(
+                    "no Shizuku (wrapper ${wrapper != null}, alive ${wrapper?.isAlive()}, " +
+                            "permission ${DeviceUtils.hasShizukuPermission()}): LAUNCH_ADJACENT"
+                )
+                launchAdjacent(packageName, app)
+                return
             }
-            // What One UI reports afterwards.
-            Thread.sleep(700)
-            SplitScreen.log("after: split active ${SplitScreen.isSplitActive()}; bounds: dropped ${wrapper.getTaskBounds(taskId)}, partner ${partner?.let { wrapper.getTaskBounds(it) }}")
-            collapseHandler.post {
-                stripTilerInstance?.remove(taskId)
-                partner?.let { stripTilerInstance?.remove(it) }
-                if (moved == null)
-                    Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
-                updateRunningTasks()
+            val home = homePackage()
+            val before = wrapper.getRunningTasks(16)
+            val modes = before.associate { it.taskId to SplitScreen.windowingMode(it) }
+            fun pkgOf(t: ActivityManager.RunningTaskInfo) =
+                t.topActivity?.packageName ?: t.baseActivity?.packageName
+            SplitScreen.log("home $home; tasks: " + before.take(8).joinToString { t ->
+                "#${t.taskId} ${pkgOf(t)} ${SplitScreen.modeName(modes[t.taskId])}"
+            })
+
+            // A split (One UI's own, 2 or 3 apps, 90:10 included) is already
+            // up: moving one of its tasks crashes SystemUI, so no shell
+            // commands — ask the system to open the app next to it instead.
+            val splitTasks = before.filter { modes[it.taskId] == SplitScreen.MODE_MULTI_WINDOW }
+            if (splitTasks.isNotEmpty()) {
+                SplitScreen.log(
+                    "a split is showing (#${splitTasks.joinToString { "${it.taskId}" }}): LAUNCH_ADJACENT, no shell commands"
+                )
+                if (runningTask != null && modes[runningTask.id] == SplitScreen.MODE_MULTI_WINDOW) {
+                    SplitScreen.log("dropped app is already in the split: bringing it forward")
+                    activityManager.moveTaskToFront(runningTask.id, 0)
+                } else launchAdjacent(packageName, app)
+                return
             }
+
+            // Pair with the app in front, and only if it is plain full screen.
+            val partnerTask = before.firstOrNull { t ->
+                val pkg = pkgOf(t)
+                pkg != null && pkg != packageName && pkg != this.packageName && pkg != home
+            }
+            val partnerMode = partnerTask?.let { modes[it.taskId] }
+            val partner = partnerTask?.taskId?.takeIf { partnerMode == SplitScreen.MODE_FULLSCREEN }
+            SplitScreen.log(
+                "partner: ${partnerTask?.let { "#${it.taskId} ${pkgOf(it)} ${SplitScreen.modeName(partnerMode)}" } ?: "none"}" +
+                        (if (partnerTask != null && partner == null) " (not full screen: not moved)" else "") +
+                        "; dropped app running: ${runningTask?.id ?: "no"}"
+            )
+            if (partner == null) {
+                Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
+                return
+            }
+            val knownIds = before.map { it.taskId }.toSet()
+            if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
+            else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
+                launchPlain(packageName, app, plan.displayId)
+
+            val existingId = runningTask?.id
+            splitExecutor.execute {
+                try {
+                    val taskId = existingId ?: waitForNewTask(wrapper, packageName, knownIds)
+                    SplitScreen.log("dropped app task: ${taskId ?: "not found"}")
+                    if (taskId == null) return@execute
+                    // Let the launch settle before the shell reparents tasks.
+                    Thread.sleep(SPLIT_SETTLE_MS)
+                    // Check again right before moving: never move a task
+                    // that has become part of a split since.
+                    val now = wrapper.getRunningTasks(16)
+                    val partnerNow = now.firstOrNull { it.taskId == partner }
+                    val partnerModeNow = partnerNow?.let { SplitScreen.windowingMode(it) }
+                    val anySplit = now.any { SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW }
+                    SplitScreen.log(
+                        "before move: partner ${SplitScreen.modeName(partnerModeNow)}, any split $anySplit, " +
+                                "dropped bounds ${wrapper.getTaskBounds(taskId)}"
+                    )
+                    if (partnerModeNow != SplitScreen.MODE_FULLSCREEN || anySplit) {
+                        SplitScreen.log("not safe to move: stopped")
+                        return@execute
+                    }
+                    val moved = SplitScreen.moveToSideStage(partner, 1 - position)
+                    Thread.sleep(700)
+                    val after = wrapper.getRunningTasks(16).filter { it.taskId == taskId || it.taskId == partner }
+                    SplitScreen.log("after (moved=$moved): " + after.joinToString { t ->
+                        "#${t.taskId} ${SplitScreen.modeName(SplitScreen.windowingMode(t))} ${wrapper.getTaskBounds(t.taskId)}"
+                    })
+                    collapseHandler.post {
+                        stripTilerInstance?.remove(taskId)
+                        stripTilerInstance?.remove(partner)
+                        updateRunningTasks()
+                    }
+                } catch (t: Throwable) {
+                    SplitScreen.log("failed: $t")
+                }
+            }
+        } catch (t: Throwable) {
+            SplitScreen.log("failed: $t")
         }
     }
 
