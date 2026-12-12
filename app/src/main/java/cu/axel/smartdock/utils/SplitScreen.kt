@@ -265,8 +265,8 @@ object SplitScreen {
     }
 
     /**
-     * One UI's split slot positions, as its dumps print them: cellPosition
-     * 72 is "left-bottom" and 24 "left-top", which fits these bits.
+     * One UI's split slot positions: WindowConfiguration.STAGE_POSITION_*
+     * as read on a Fold 6 (One UI 9): left 8, top 16, right 32, bottom 64.
      */
     const val CELL_LEFT = 8
     const val CELL_TOP = 16

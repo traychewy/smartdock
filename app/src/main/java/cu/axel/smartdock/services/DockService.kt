@@ -1040,7 +1040,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     zone, usable.left, usable.top, usable.width(), usable.height()
                 )
                 return DropPlan.Split(
-                    displayId, Rect(half.left, half.top, half.right, half.bottom), zone, y
+                    displayId, Rect(half.left, half.top, half.right, half.bottom), zone, y, x
                 )
             }
         }
@@ -1091,7 +1091,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         class Split(
             displayId: Int, preview: Rect, val zone: SnapZones.SnapZone,
             /** Screen y of the drop, or -1 (a tap, not a drop). */
-            val dropY: Int = -1
+            val dropY: Int = -1,
+            /** Screen x of the drop, or -1. */
+            val dropX: Int = -1
         ) : DropPlan(displayId, preview)
 
         /** Plain floating window at [preview] (tiling off / no Shizuku). */
@@ -1345,29 +1347,35 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     /**
-     * Two apps side by side and a drop on the left or right edge: the One UI
-     * slot for a third app on that side, above or below the app there
-     * depending on where along the edge it was dropped. Null when it doesn't
-     * apply (a tap, a top/bottom edge, a stacked split, or three apps already).
+     * Two apps side by side and a drop on an edge: the One UI slot for a
+     * third app (WindowConfiguration STAGE_POSITION_* bits, read on the
+     * device: left 8, top 16, right 32, bottom 64). On the left or right
+     * edge it is that side, above or below by where along the edge; on the
+     * top or bottom edge it is the half the drop was over, at that edge.
+     * Null when it doesn't apply (a tap, a stacked split, three apps already).
      */
     private fun thirdAppCellPosition(
         plan: DropPlan.Split, splitTasks: List<ActivityManager.RunningTaskInfo>,
         wrapper: ActivityManagerWrapper
     ): Int? {
-        if (plan.dropY < 0 || splitTasks.size != 2) return null
-        val side = when (plan.zone) {
-            SnapZones.SnapZone.LEFT_HALF -> SplitScreen.CELL_LEFT
-            SnapZones.SnapZone.RIGHT_HALF -> SplitScreen.CELL_RIGHT
+        if (plan.dropY < 0 || plan.dropX < 0 || splitTasks.size != 2) return null
+        val display = DeviceUtils.getDisplayBounds(context, plan.displayId)
+        val overHalf = if (plan.dropX < display.centerX()) SplitScreen.CELL_LEFT else SplitScreen.CELL_RIGHT
+        val alongEdge = if (plan.dropY < display.centerY()) SplitScreen.CELL_TOP else SplitScreen.CELL_BOTTOM
+        val position = when (plan.zone) {
+            SnapZones.SnapZone.LEFT_HALF -> SplitScreen.CELL_LEFT or alongEdge
+            SnapZones.SnapZone.RIGHT_HALF -> SplitScreen.CELL_RIGHT or alongEdge
+            SnapZones.SnapZone.TOP_HALF -> overHalf or SplitScreen.CELL_TOP
+            SnapZones.SnapZone.BOTTOM_HALF -> overHalf or SplitScreen.CELL_BOTTOM
             else -> return null
         }
-        val display = DeviceUtils.getDisplayBounds(context, plan.displayId)
         // Only a left/right split: each half clearly narrower than the screen.
         val sideBySide = splitTasks.all {
             val b = wrapper.getTaskBounds(it.taskId) ?: return null
             b.width() < display.width() * 0.9f
         }
         if (!sideBySide) return null
-        return side or if (plan.dropY < display.centerY()) SplitScreen.CELL_TOP else SplitScreen.CELL_BOTTOM
+        return position
     }
 
     /**
