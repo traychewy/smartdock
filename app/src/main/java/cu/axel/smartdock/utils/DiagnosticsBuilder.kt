@@ -56,14 +56,6 @@ object DiagnosticsBuilder {
         sb.appendLine(SplitScreen.lastAttempt)
         sb.appendLine()
 
-        sb.appendLine("== Samsung multi-window API ==")
-        sb.appendLine(
-            SplitScreen.apiReport ?: if (SplitScreen.isCollecting)
-                "still collecting: close and reopen the diagnostics in a few seconds"
-            else "not collected yet"
-        )
-        sb.appendLine()
-
         sb.appendLine("== Displays ==")
         val displays = DeviceUtils.getDisplays(context)
         if (displays.isEmpty()) sb.appendLine("  (none)")

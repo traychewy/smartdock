@@ -503,6 +503,8 @@
     <string name="pill_width_title">ਪਿੱਲ ਦੀ ਚੌੜਾਈ</string>
     <string name="pill_thickness_title">ਪਿੱਲ ਦੀ ਮੋਟਾਈ</string>
     <string name="pill_offset_title">ਹੇਠਲੇ ਕਿਨਾਰੇ ਤੋਂ ਪਿੱਲ ਦੀ ਉਚਾਈ</string>
+    <string name="pill_swipe_sensitivity_title">ਪਿੱਲ ਸਵਾਈਪ ਸੰਵੇਦਨਸ਼ੀਲਤਾ</string>
+    <string name="pill_swipe_sensitivity_summary">ਵੱਧ ਮੁੱਲ ਛੋਟੇ ਸਵਾਈਪ ਉੱਤੇ ਜਵਾਬ ਦਿੰਦਾ ਹੈ, ਸਿਸਟਮ ਦੇ ਹੋਮ ਇਸ਼ਾਰੇ ਤੋਂ ਪਹਿਲਾਂ</string>
     <string name="pill_color_title">ਪਿੱਲ ਦਾ ਰੰਗ</string>
     <string name="pill_color_summary">ਪਿੱਲ ਦਾ ਰੰਗ ਅਤੇ ਧੁੰਦਲਾਪਣ</string>
     <!-- Fold awareness -->

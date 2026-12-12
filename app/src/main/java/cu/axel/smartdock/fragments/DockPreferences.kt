@@ -119,6 +119,24 @@ class DockPreferences : PreferenceFragmentCompat() {
                 }
             }
         })
+        val pillSensitivity = findPreference<SliderPreference>("pill_swipe_sensitivity")!!
+        pillSensitivity.setOnDialogShownListener(object : SliderPreference.OnDialogShownListener {
+            override fun onDialogShown() {
+                val slider = pillSensitivity.slider
+                slider.isTickVisible = true
+                slider.labelBehavior = LabelFormatter.LABEL_FLOATING
+                slider.stepSize = 1f
+                slider.valueFrom = 1f
+                slider.valueTo = DockService.PILL_MAX_SENSITIVITY.toFloat()
+                slider.value = (pillSensitivity.sharedPreferences!!.getString(pillSensitivity.key, "7")!!
+                    .toIntOrNull() ?: 7).coerceIn(1, DockService.PILL_MAX_SENSITIVITY).toFloat()
+                slider.addOnChangeListener { _, value, _ ->
+                    pillSensitivity.sharedPreferences!!.edit {
+                        putString(pillSensitivity.key, value.toInt().toString())
+                    }
+                }
+            }
+        })
         findPreference<Preference>("pill_color")!!.setOnPreferenceClickListener { pref ->
             ColorPickerDialog.show(
                 requireContext(), pref.sharedPreferences!!, "pill_color", "pill_alpha",

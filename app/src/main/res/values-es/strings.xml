@@ -500,6 +500,8 @@
     <string name="pill_width_title">Ancho de la píldora</string>
     <string name="pill_thickness_title">Grosor de la píldora</string>
     <string name="pill_offset_title">Altura de la píldora sobre el borde inferior</string>
+    <string name="pill_swipe_sensitivity_title">Sensibilidad del deslizamiento en la píldora</string>
+    <string name="pill_swipe_sensitivity_summary">Más alto responde a un deslizamiento más corto, antes de que el gesto de inicio del sistema lo tome</string>
     <string name="pill_color_title">Color de la píldora</string>
     <string name="pill_color_summary">Color y opacidad de la píldora</string>
     <!-- Fold awareness -->

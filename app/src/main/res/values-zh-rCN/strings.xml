@@ -502,6 +502,8 @@
     <string name="pill_width_title">小横条宽度</string>
     <string name="pill_thickness_title">小横条粗细</string>
     <string name="pill_offset_title">小横条距底部高度</string>
+    <string name="pill_swipe_sensitivity_title">小横条滑动灵敏度</string>
+    <string name="pill_swipe_sensitivity_summary">数值越高，滑动越短即可触发，抢在系统主页手势之前</string>
     <string name="pill_color_title">小横条颜色</string>
     <string name="pill_color_summary">小横条的颜色和不透明度</string>
     <!-- Fold awareness -->

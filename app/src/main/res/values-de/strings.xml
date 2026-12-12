@@ -502,6 +502,8 @@
     <string name="pill_width_title">Breite der Pille</string>
     <string name="pill_thickness_title">Dicke der Pille</string>
     <string name="pill_offset_title">Abstand der Pille vom unteren Rand</string>
+    <string name="pill_swipe_sensitivity_title">Wischempfindlichkeit der Pille</string>
+    <string name="pill_swipe_sensitivity_summary">Höher reagiert auf kürzeres Wischen, bevor die Home-Geste des Systems übernimmt</string>
     <string name="pill_color_title">Farbe der Pille</string>
     <string name="pill_color_summary">Farbe und Deckkraft der Pille</string>
     <!-- Fold awareness -->

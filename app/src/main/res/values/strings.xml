@@ -503,6 +503,8 @@
     <string name="pill_width_title">Pill width</string>
     <string name="pill_thickness_title">Pill thickness</string>
     <string name="pill_offset_title">Pill height from the bottom</string>
+    <string name="pill_swipe_sensitivity_title">Pill swipe sensitivity</string>
+    <string name="pill_swipe_sensitivity_summary">Higher reacts to a shorter swipe, before the system home gesture takes over</string>
     <string name="pill_color_title">Pill color</string>
     <string name="pill_color_summary">Color and opacity of the pill</string>
     <!-- Fold awareness -->

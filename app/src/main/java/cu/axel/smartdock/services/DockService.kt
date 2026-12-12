@@ -209,6 +209,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** Snap watcher sleeps after this long without window movement. */
         const val SNAP_IDLE_MS = 3000L
         const val WRAPPER_RETRY_MS = 2000L
+        const val PILL_MAX_SENSITIVITY = 10
         // Share of the dock's height the pill must be dragged to keep it.
         const val PILL_DRAG_COMMIT = 0.35f
         const val WRAPPER_DEAD_RETRY_MS = 30000L
@@ -216,6 +217,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** Split screen: wait for the dropped app's task, then let it settle. */
         const val SPLIT_WAIT_MS = 4000L
         const val SPLIT_SETTLE_MS = 350L
+        // Partner brought to front before the split action.
+        const val SPLIT_FRONT_SETTLE_MS = 250L
+        // Without Shizuku there is no task list to watch: a fixed wait (Splitz uses 1 s).
+        const val SPLIT_BLIND_WAIT_MS = 900L
 
         /** How long two windows' copies of one outside touch may be apart. */
         const val OUTSIDE_TOUCH_WINDOW_MS = 120L
@@ -356,6 +361,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var runningTasksFailed = false
     private var pillDragTravel = 0f
     private var pillVelocity: VelocityTracker? = null
+    private var pillThresholdPx = 0
     private val splitExecutor = Executors.newSingleThreadExecutor()
     // Labels of the deep shortcuts currently listed in the pin-shortcut
     // submenu; lets the click handler tell shortcut entries apart from
@@ -390,6 +396,15 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private lateinit var context: Context
     private lateinit var tasks: ArrayList<AppTask>
     private var lastUpdate: Long = 0
+    // Task strip: nothing is drawn while the dock is collapsed, so changes
+    // then only mark it stale and it refreshes once on show. A refresh that
+    // hits the 500 ms throttle is deferred to its end instead of dropped.
+    private var runningTasksStale = false
+    private val runningTasksHandler = Handler(Looper.getMainLooper())
+    private val deferredRunningTasks = Runnable { updateRunningTasks() }
+    // Apps button: its drawable and blur are only re-applied when something
+    // that affects them changed, not on every show.
+    private var orbStyleKey: String? = null
     private var dockHeight: Int = 0
     private lateinit var handleLayoutParams: WindowManager.LayoutParams
     private lateinit var launcherApps: LauncherApps
@@ -1079,11 +1094,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         SplitScreen.beginAttempt("edge drop: $packageName, zone ${plan.zone}, side $position")
         try {
             if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
-                SplitScreen.log(
-                    "no Shizuku [${DockServiceState.wrapperStatus}] (wrapper ${wrapper != null}, alive ${wrapper?.isAlive()}, " +
-                            "permission ${DeviceUtils.hasShizukuPermission()}): LAUNCH_ADJACENT"
-                )
-                launchAdjacent(packageName, app)
+                // No task list without Shizuku: assume an app is in front
+                // and split it; the toggle itself needs no Shizuku.
+                SplitScreen.log("no Shizuku [${DockServiceState.wrapperStatus}]: splitting whatever is in front")
+                toggleSplitThenAdjacent(packageName, app, null, null, position)
                 return
             }
             val home = homePackage()
@@ -1155,47 +1169,100 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     launchPlain(packageName, app, plan.displayId)
                 return
             }
-            val knownIds = before.map { it.taskId }.toSet()
-            if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
-            else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
-                launchPlain(packageName, app, plan.displayId)
+            toggleSplitThenAdjacent(packageName, app, partner, wrapper, position)
+        } catch (t: Throwable) {
+            SplitScreen.log("failed: $t")
+        }
+    }
 
-            val existingId = runningTask?.id
+    /**
+     * Native split the way Splitz does it (github.com/Dee-Hem/Split-Screen,
+     * GPL-3.0): with the partner app in front, the accessibility "toggle
+     * split screen" action (Android's own split button) splits it, then the
+     * dropped app opens in the other half with FLAG_ACTIVITY_LAUNCH_ADJACENT.
+     * Smart Dock already is an accessibility service, so this needs no
+     * Shizuku; WMShell's moveToSideStage was accepted by One UI but ignored.
+     * With Shizuku the waits follow the real split state instead of fixed
+     * delays, and the halves are swapped if the dropped app landed on the
+     * other side from the edge it was dropped on.
+     */
+    private fun toggleSplitThenAdjacent(
+        packageName: String, app: App?, partner: Int?,
+        wrapper: ActivityManagerWrapper?, position: Int
+    ) {
+        if (partner != null) activityManager.moveTaskToFront(partner, 0)
+        collapseHandler.postDelayed({
+            val toggled = try {
+                performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            } catch (t: Throwable) {
+                SplitScreen.log("toggle split screen threw: $t")
+                false
+            }
+            SplitScreen.log("toggle split screen action -> $toggled")
+            if (!toggled) {
+                launchPlain(packageName, app, Display.DEFAULT_DISPLAY)
+                return@postDelayed
+            }
             splitExecutor.execute {
                 try {
-                    val taskId = existingId ?: waitForNewTask(wrapper, packageName, knownIds)
-                    SplitScreen.log("dropped app task: ${taskId ?: "not found"}")
-                    if (taskId == null) return@execute
-                    // Let the launch settle before the shell reparents tasks.
-                    Thread.sleep(SPLIT_SETTLE_MS)
-                    // Check again right before moving: never move a task
-                    // that has become part of a split since.
-                    val now = wrapper.getRunningTasks(16)
-                    val partnerNow = now.firstOrNull { it.taskId == partner }
-                    val partnerModeNow = partnerNow?.let { SplitScreen.windowingMode(it) }
-                    val anySplit = now.any { SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW }
-                    SplitScreen.log(
-                        "before move: partner ${SplitScreen.modeName(partnerModeNow)}, any split $anySplit, " +
-                                "dropped bounds ${wrapper.getTaskBounds(taskId)}"
-                    )
-                    if (!isFullscreen(partnerModeNow, partner) || anySplit) {
-                        SplitScreen.log("not safe to move: stopped")
-                        return@execute
-                    }
-                    val moved = SplitScreen.moveToSideStage(partner, 1 - position)
-                    Thread.sleep(700)
-                    val after = wrapper.getRunningTasks(16).filter { it.taskId == taskId || it.taskId == partner }
-                    SplitScreen.log("after (moved=$moved): " + after.joinToString { t ->
-                        "#${t.taskId} ${SplitScreen.modeName(SplitScreen.windowingMode(t))} ${wrapper.getTaskBounds(t.taskId)}"
-                    })
+                    val up = waitForSplit(wrapper)
+                    SplitScreen.log(if (wrapper == null) "waited (no task list)" else "split showing: $up")
+                    collapseHandler.post { launchAdjacent(packageName, app) }
+                    if (wrapper != null) fixSplitSide(wrapper, packageName, partner, position)
                     collapseHandler.post { updateRunningTasks() }
                 } catch (t: Throwable) {
                     SplitScreen.log("failed: $t")
                 }
             }
-        } catch (t: Throwable) {
-            SplitScreen.log("failed: $t")
+        }, if (partner != null) SPLIT_FRONT_SETTLE_MS else 0L)
+    }
+
+    /** Worker thread: wait until a task is in a split stage (or a fixed delay without Shizuku). */
+    private fun waitForSplit(wrapper: ActivityManagerWrapper?): Boolean {
+        if (wrapper == null) {
+            Thread.sleep(SPLIT_BLIND_WAIT_MS)
+            return false
         }
+        val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (wrapper.getRunningTasks(8).any {
+                    SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW
+                }) {
+                // Give the divider a moment to finish its transition.
+                Thread.sleep(SPLIT_SETTLE_MS)
+                return true
+            }
+            Thread.sleep(100)
+        }
+        return false
+    }
+
+    /** Worker thread: once both halves are up, swap them if the dropped app is on the wrong side. */
+    private fun fixSplitSide(
+        wrapper: ActivityManagerWrapper, packageName: String, partner: Int?, position: Int
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(150)
+            val dropped = wrapper.getRunningTasks(16).firstOrNull {
+                (it.topActivity?.packageName ?: it.baseActivity?.packageName) == packageName &&
+                        it.taskId != partner &&
+                        SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW
+            } ?: continue
+            val bounds = wrapper.getTaskBounds(dropped.taskId) ?: return
+            val display = DeviceUtils.getDisplayBounds(context, Display.DEFAULT_DISPLAY)
+            // Side by side when the half is clearly narrower than the screen.
+            val sideBySide = bounds.width() < display.width() * 0.9f
+            val side = if (sideBySide) {
+                if (bounds.centerX() < display.centerX()) 0 else 1
+            } else {
+                if (bounds.centerY() < display.centerY()) 0 else 1
+            }
+            SplitScreen.log("dropped app #${dropped.taskId} at $bounds: side $side, wanted $position")
+            if (side != position) SplitScreen.switchSplitPosition()
+            return
+        }
+        SplitScreen.log("dropped app never showed up in the split")
     }
 
     /** Started with no window options: a normal full-screen task. */
@@ -1213,7 +1280,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
     }
 
-    /** No Shizuku: ask the system to open the app next to the current one. */
+    /** Open the app in the other half of the split (or next to the app in front). */
     private fun launchAdjacent(packageName: String, app: App?) {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         if (intent == null) {
@@ -1226,28 +1293,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         } catch (e: Exception) {
             launchApp(null, packageName, null, app, rememberMode = false)
         }
-    }
-
-    /** Waits (worker thread) for a new task of [packageName]. */
-    private fun waitForNewTask(
-        wrapper: ActivityManagerWrapper, packageName: String, knownIds: Set<Int>
-    ): Int? {
-        val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
-        while (SystemClock.elapsedRealtime() < deadline) {
-            wrapper.getRunningTasks(32).firstOrNull {
-                (it.topActivity?.packageName ?: it.baseActivity?.packageName) == packageName &&
-                        it.taskId !in knownIds
-            }?.let { return it.taskId }
-            try {
-                Thread.sleep(150)
-            } catch (_: InterruptedException) {
-                return null
-            }
-        }
-        // Single-task apps reuse their task: take any task of the package.
-        return wrapper.getRunningTasks(32).firstOrNull {
-            (it.topActivity?.packageName ?: it.baseActivity?.packageName) == packageName
-        }?.taskId
     }
 
     /** Every installed home screen (One UI Home stays alive behind a third-party launcher). */
@@ -1320,11 +1365,16 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 orb.layoutParams = it
             }
         }
-        orb.setImageDrawable(appsBtn.drawable?.constantState?.newDrawable()?.mutate())
-        orb.imageTintList = appsBtn.imageTintList
-        orb.colorFilter = appsBtn.colorFilter
-        val pad = size / 4
-        orb.setPadding(pad, pad, pad, pad)
+        val wasAttached = container.isAttachedToWindow
+        val styleKey = "$size|${System.identityHashCode(appsBtn.drawable)}|${appsBtn.imageTintList}"
+        val restyle = !wasAttached || styleKey != orbStyleKey
+        if (restyle) {
+            orb.setImageDrawable(appsBtn.drawable?.constantState?.newDrawable()?.mutate())
+            orb.imageTintList = appsBtn.imageTintList
+            orb.colorFilter = appsBtn.colorFilter
+            val pad = size / 4
+            orb.setPadding(pad, pad, pad, pad)
+        }
         val params = (container.layoutParams as? WindowManager.LayoutParams)
             ?: Utils.makeWindowParams(size, size + headroom, context, preferSecondaryDisplay)
         val shown = dockLayout.isVisible && dock!!.isVisible && !onCoverScreen
@@ -1344,6 +1394,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             Log.e(packageName, "apps button failed: $e")
             return
         }
+        if (!restyle) return
+        orbStyleKey = styleKey
         // After adding: a blur hangs off the window.
         if (SurfaceStyle.style(sharedPreferences) == SurfaceStyle.SOLID) {
             SurfaceStyle.clear(orb)
@@ -1392,6 +1444,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         context, (sharedPreferences.getString("pill_thickness", "4")!!.toIntOrNull() ?: 4)
             .coerceIn(PILL_MIN_THICKNESS_DP, PILL_MAX_THICKNESS_DP)
     )
+
+    /**
+     * Upward travel that counts as a pill swipe: 3 dp at the highest
+     * sensitivity up to 30 dp at the lowest. Gesture navigation steals a
+     * swipe from the bottom edge once it passes its own slop (the window
+     * then gets ACTION_CANCEL), so a short threshold lets the dock react
+     * before the home gesture takes the touch.
+     */
+    private fun pillSwipeThresholdPx(): Int {
+        val level = (sharedPreferences.getString("pill_swipe_sensitivity", "7")!!.toIntOrNull() ?: 7)
+            .coerceIn(1, PILL_MAX_SENSITIVITY)
+        return Utils.dpToPx(context, (PILL_MAX_SENSITIVITY + 1 - level) * 3)
+    }
 
     private fun pillOffsetPx() = Utils.dpToPx(
         context, (sharedPreferences.getString("pill_offset", "4")!!.toIntOrNull() ?: 4)
@@ -1755,8 +1820,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             val pkg = event.packageName?.toString()
             if (!pkg.isNullOrBlank() && pkg != packageName && pkg != AppUtils.currentApp) {
                 AppUtils.currentApp = pkg
-                if (::tasksGv.isInitialized)
+                if (::tasksGv.isInitialized && dockLayout.isVisible)
                     (tasksGv.adapter as? DockAppAdapter)?.notifyDataSetChanged()
+                else runningTasksStale = true
             }
         } else if (sharedPreferences.getBoolean(
                 "custom_toasts",
@@ -2418,13 +2484,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         windowManager.updateViewLayout(dock, dockLayoutParams)
 
         dockHandler.removeCallbacksAndMessages(null)
-        updateRunningTasks()
         dockLayout.clearAnimation()
         dockLayout.animate().cancel()
         handleLine?.animate()?.cancel()
         val travel = (dockHeight + headroom).toFloat()
         dockLayout.translationY = travel
         dockLayout.visibility = View.VISIBLE
+        updateRunningTasks()
         updateHandleLine()
         updateAppsOrb()
         return travel
@@ -2479,7 +2545,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     /** Finger moved [dy] px up from the pill: start following once past slop. */
     private fun onPillDrag(dy: Float) {
         if (!pillDragging) {
-            if (dy < ViewConfiguration.get(context).scaledTouchSlop) return
+            if (dy < pillThresholdPx) return
             pillDragging = true
             dock?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             pillDragTravel = prepareDockShow()
@@ -3530,6 +3596,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     override fun onSharedPreferenceChanged(p1: SharedPreferences, preference: String?) {
         if (preference == null)
             return
+        // Any setting may change the apps button's look (theme, surface,
+        // blur, colours): restyle it on its next update.
+        orbStyleKey = null
         if (preference.startsWith("theme"))
             applyTheme()
         else if (preference == "menu_icon_uri")
@@ -3668,9 +3737,19 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     private fun updateRunningTasks(recreateAdapter: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (now - lastUpdate < 500 && !recreateAdapter)
+        if (!::dockLayout.isInitialized || !::tasksGv.isInitialized) return
+        if (dockLayout.isGone && !recreateAdapter) {
+            runningTasksStale = true
             return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastUpdate < 500 && !recreateAdapter && !runningTasksStale) {
+            runningTasksHandler.removeCallbacks(deferredRunningTasks)
+            runningTasksHandler.postDelayed(deferredRunningTasks, 500 - (now - lastUpdate))
+            return
+        }
+        runningTasksHandler.removeCallbacks(deferredRunningTasks)
+        runningTasksStale = false
         lastUpdate = now
 
         val apps = ArrayList<DockApp>()
@@ -3722,7 +3801,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             }
         }
 
-        tasksGv.layoutParams.width = gridSize * apps.size
+        val stripWidth = gridSize * apps.size
+        if (tasksGv.layoutParams.width != stripWidth) {
+            tasksGv.layoutParams.width = stripWidth
+            tasksGv.requestLayout()
+        }
         val adapter = tasksGv.adapter
         if (adapter is DockAppAdapter && !recreateAdapter)
             adapter.updateApps(apps)
@@ -4219,6 +4302,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     fun applyTheme() {
+        orbStyleKey = null
         updateDockBackgroundColor()
         if (SurfaceStyle.style(sharedPreferences) == SurfaceStyle.SOLID) {
             // Coming back from blur/glass: give the menu its plain shape
@@ -4406,6 +4490,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     collapsedDownX = motionEvent.rawX
                     collapsedDownY = motionEvent.rawY
                     pillDragging = false
+                    pillThresholdPx = pillSwipeThresholdPx()
                     pillVelocity?.recycle()
                     pillVelocity = VelocityTracker.obtain()
                     pillVelocity?.addMovement(motionEvent)
@@ -4422,8 +4507,18 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     val upVelocity = -(pillVelocity?.yVelocity ?: 0f)
                     pillVelocity?.recycle()
                     pillVelocity = null
+                    val cancelled = motionEvent.actionMasked == MotionEvent.ACTION_CANCEL
                     if (pillDragging) {
-                        endPillDrag(if (motionEvent.actionMasked == MotionEvent.ACTION_CANCEL) 0f else dy, upVelocity)
+                        // A cancel mid-drag is the system home gesture taking
+                        // over a swipe that was already going up: keep the dock.
+                        if (cancelled) {
+                            pillDragging = false
+                            finishDockShow()
+                        } else endPillDrag(dy, upVelocity)
+                    } else if (cancelled) {
+                        // Stolen before reaching the threshold: still a swipe
+                        // up if it got at least half way.
+                        if (dy >= pillThresholdPx / 2f && dy > 0) summonDock()
                     } else if (motionEvent.actionMasked == MotionEvent.ACTION_UP) {
                         val slop = ViewConfiguration.get(context).scaledTouchSlop
                         if (hypot(motionEvent.rawX - collapsedDownX, dy) < slop) summonDock()
@@ -4441,6 +4536,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     override fun onDestroy() {
         isRunning = false
         DockServiceState.reset()
+        runningTasksHandler.removeCallbacksAndMessages(null)
         Shizuku.removeBinderReceivedListener(shizukuBinderReceived)
         Shizuku.removeBinderDeadListener(shizukuBinderDead)
         Shizuku.removeRequestPermissionResultListener(shizukuPermissionResult)
