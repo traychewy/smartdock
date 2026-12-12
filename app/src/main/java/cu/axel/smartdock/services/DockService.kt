@@ -1142,10 +1142,20 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 SplitScreen.log(
                     "a split is showing (#${splitTasks.joinToString { "${it.taskId}" }}): LAUNCH_ADJACENT, no shell commands"
                 )
+                SplitScreen.log("split before: " + describeSplit(wrapper))
                 if (runningTask != null && modes[runningTask.id] == SplitScreen.MODE_MULTI_WINDOW) {
                     SplitScreen.log("dropped app is already in the split: bringing it forward")
                     activityManager.moveTaskToFront(runningTask.id, 0)
                 } else launchAdjacent(packageName, app)
+                // Record what One UI did with it (replaced a half, added a
+                // third app, or went full screen): read-only.
+                splitExecutor.execute {
+                    try {
+                        Thread.sleep(SPLIT_WAIT_MS / 2)
+                        SplitScreen.log("split after: " + describeSplit(wrapper))
+                    } catch (_: Throwable) {
+                    }
+                }
                 return
             }
 
@@ -1370,6 +1380,18 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             startActivity(intent)
         } catch (e: Exception) {
             launchApp("fullscreen", packageName, null, app, rememberMode = false)
+        }
+    }
+
+    /** The tasks currently in a split: package, bounds and Samsung stage slot. */
+    private fun describeSplit(wrapper: ActivityManagerWrapper): String {
+        val split = wrapper.getRunningTasks(16).filter {
+            SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW
+        }
+        if (split.isEmpty()) return "no split"
+        return split.joinToString("; ") {
+            "#${it.taskId} ${it.topActivity?.packageName ?: it.baseActivity?.packageName} " +
+                    "${wrapper.getTaskBounds(it.taskId)} stage ${SplitScreen.stageConfig(it) ?: "?"}"
         }
     }
 
@@ -2522,7 +2544,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 if (split.size < 3) return@execute
                 val lines = split.joinToString("\n") {
                     "  #${it.taskId} ${it.topActivity?.packageName ?: it.baseActivity?.packageName} " +
-                            "${wrapper.getTaskBounds(it.taskId)}"
+                            "${wrapper.getTaskBounds(it.taskId)} stage ${SplitScreen.stageConfig(it) ?: "?"}"
                 }
                 SplitScreen.captureLayoutSnapshot(lines)
             } catch (_: Throwable) {

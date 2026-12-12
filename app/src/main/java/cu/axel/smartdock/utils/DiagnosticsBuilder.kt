@@ -60,6 +60,16 @@ object DiagnosticsBuilder {
         sb.appendLine(SplitScreen.layoutSnapshot)
         sb.appendLine()
 
+        sb.appendLine("== Split launch options (read-only) ==")
+        sb.appendLine(
+            try {
+                SplitScreen.samsungSplitApi()
+            } catch (t: Throwable) {
+                "unreadable: $t"
+            }
+        )
+        sb.appendLine()
+
         sb.appendLine("== Displays ==")
         val displays = DeviceUtils.getDisplays(context)
         if (displays.isEmpty()) sb.appendLine("  (none)")

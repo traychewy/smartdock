@@ -177,6 +177,64 @@ object SplitScreen {
         null
     }
 
+    /**
+     * Samsung's per-task split slot (WindowConfiguration.mStageConfig), as
+     * "value (text)" when readable. One UI puts each app of a split in a
+     * stage; this is the label that says which.
+     */
+    fun stageConfig(task: ActivityManager.RunningTaskInfo): String? = try {
+        exemptOnce()
+        val conf = TaskInfo::class.java.getField("configuration").get(task) as Configuration
+        val wc = Configuration::class.java.getField("windowConfiguration").get(conf)!!
+        val getter = wc.javaClass.methods.firstOrNull {
+            it.name == "getStageConfig" && it.parameterCount == 0
+        }
+        val value = getter?.invoke(wc)
+        val text = Regex("mStageConfig=([^ ]+)").find(wc.toString())?.groupValues?.get(1)
+        when {
+            value != null && text != null -> "$value ($text)"
+            value != null -> value.toString()
+            else -> text
+        }
+    } catch (t: Throwable) {
+        null
+    }
+
+    /**
+     * Read-only list of the framework's split-related launch options and
+     * window-configuration setters (Samsung adds its own). Reflection on
+     * classes the framework has already loaded, so no static initialisers
+     * run; cached after the first call.
+     */
+    @Volatile
+    private var splitApiCache: String? = null
+
+    fun samsungSplitApi(): String {
+        splitApiCache?.let { return it }
+        val pattern = Regex("(?i)stage|split|cell|multi|adjacent|popover|flex|launch(bounds|windowingmode|position|task|root|display)")
+        val sb = StringBuilder()
+        for (name in listOf(
+            "android.app.ActivityOptions", "android.app.WindowConfiguration",
+            "android.window.WindowContainerTransaction"
+        )) {
+            val methods = try {
+                HiddenApiBypass.getDeclaredMethods(Class.forName(name, false, null))
+                    .filterIsInstance<java.lang.reflect.Method>()
+                    .filter { pattern.containsMatchIn(it.name) }
+                    .map { m ->
+                        m.name + m.parameterTypes.joinToString(",", "(", ")") { it.simpleName } +
+                                (if (java.lang.reflect.Modifier.isStatic(m.modifiers)) " static" else "")
+                    }
+                    .distinct().sorted()
+            } catch (t: Throwable) {
+                listOf("unreadable: $t")
+            }
+            sb.appendLine("[$name] ${methods.size}")
+            methods.take(70).forEach { sb.appendLine("  $it") }
+        }
+        return sb.toString().also { splitApiCache = it }
+    }
+
     fun modeName(mode: Int?): String = when (mode) {
         null -> "?"
         MODE_FULLSCREEN -> "fullscreen"
