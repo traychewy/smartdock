@@ -73,13 +73,20 @@ object SplitScreen {
             snapshotFile?.takeIf { it.exists() }?.readText()
         } catch (_: Throwable) {
             null
-        } ?: "none yet: open three apps in split screen (Edge panel or Recents), then come back here"
+        } ?: "none yet: open a split screen (or One UI's Select app picker), then come back here"
 
-    /** Worker thread. [tasks] already holds the split tasks' modes and bounds. */
-    fun captureLayoutSnapshot(tasks: String) {
+    @Volatile
+    private var lastSnapshotKey: String? = null
+
+    /**
+     * Worker thread. [tasks] already holds what is on screen; [key] names
+     * the components, so an unchanged layout is not captured again.
+     */
+    fun captureLayoutSnapshot(key: String, tasks: String) {
         val now = System.currentTimeMillis()
-        if (now - lastSnapshotAt < SNAPSHOT_EVERY_MS) return
+        if (key == lastSnapshotKey || now - lastSnapshotAt < SNAPSHOT_EVERY_MS) return
         lastSnapshotAt = now
+        lastSnapshotKey = key
         val sb = StringBuilder()
         sb.appendLine("${java.util.Date(now)}")
         sb.appendLine("Tasks:")
@@ -89,29 +96,26 @@ object SplitScreen {
             sb.appendLine("-- $title (exit $exit) --")
             sb.appendLine(out.trim().ifBlank { "<no output> ${err.trim().take(200)}" }.take(maxChars))
         }
-        section("root tasks", "am stack list 2>&1 | head -60", 3500)
+        section("tasks on screen", "am stack list 2>&1 | grep -E 'visible=true' | cut -c1-260 | head -20", 3000)
         section(
             "WMShell split state",
-            "$WMSHELL 2>&1 | grep -iE 'split|stage|cell|multi|position|ratio|bounds' | head -120",
-            5000
+            "$WMSHELL 2>&1 | grep -iE 'split|stage' | grep -viE 'bubble' | cut -c1-260 | head -60",
+            4000
         )
-        section(
-            "Samsung services",
-            "service list 2>&1 | grep -iE 'multi|split|window|task|stage|desk' | head -30",
-            2000
-        )
-        section(
-            "cmd services",
-            "cmd -l 2>&1 | grep -iE 'multi|split|window|task|stage|desk' | tr '\\n' ' '",
-            800
-        )
+        // Keep the last few layouts, newest first: opening the diagnostics
+        // changes what is on screen and must not wipe the one before it.
         try {
-            snapshotFile?.writeText(sb.toString())
+            val file = snapshotFile ?: return
+            val older = if (file.exists()) file.readText().split(SNAPSHOT_SEPARATOR)
+                .filter { it.isNotBlank() }.take(SNAPSHOTS_KEPT - 1) else emptyList()
+            file.writeText((listOf(sb.toString()) + older).joinToString(SNAPSHOT_SEPARATOR))
         } catch (_: Throwable) {
         }
     }
 
-    private const val SNAPSHOT_EVERY_MS = 60_000L
+    private const val SNAPSHOT_EVERY_MS = 5_000L
+    private const val SNAPSHOTS_KEPT = 3
+    private const val SNAPSHOT_SEPARATOR = "\n=== earlier ===\n"
 
     /** Log of the last edge-drop split, step by step. */
     val lastAttempt: String

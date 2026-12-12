@@ -9,16 +9,18 @@ import android.os.Looper
 import cu.axel.smartdock.utils.SplitScreen
 
 /**
- * Invisible full-screen trampoline that opens two apps in One UI's native
- * split screen.
+ * Invisible trampoline that opens two apps in One UI's native split screen.
  *
- * Since Android 12L, FLAG_ACTIVITY_LAUNCH_ADJACENT only enters split screen
- * when it comes from an activity running full screen: from Smart Dock's
- * service it is ignored and the app just opens normally. So this activity
- * comes up full screen (showing the wallpaper), launches [EXTRA_ADJACENT]
- * next to itself, which splits the screen with this activity in one half,
- * then launches [EXTRA_STAGE] from inside that half, where it takes this
- * activity's place, and removes itself. Result: the two apps side by side.
+ * It follows the app-pair launch of Be nice by Thomas Künneth
+ * (codeberg.org/tkuenneth/be_nice, Apache-2.0; BeNiceActivity), which
+ * works on phones, tablets and foldables: from a foreground activity,
+ * start the first app normally, then [PAIR_DELAY_MS] later start the
+ * second with FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_LAUNCH_ADJACENT |
+ * FLAG_ACTIVITY_TASK_ON_HOME, and finish. Since Android 12L an adjacent
+ * launch only splits the screen when it comes from a foreground activity,
+ * which is why Smart Dock's service can't do this itself.
+ *
+ * The second app goes to the side stage: right (or bottom) by default.
  */
 class SplitLaunchActivity : Activity() {
 
@@ -29,61 +31,53 @@ class SplitLaunchActivity : Activity() {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
-        // Recreated anyway (the split resized it): the adjacent app is
-        // already open, so only put the other app in this half and leave.
         started = savedInstanceState?.getBoolean(STATE_STARTED) == true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Run the pair launch once; coming back here later just closes.
         if (started) {
-            val stage = intent.getStringExtra(EXTRA_STAGE)
-            handler.postDelayed({
-                if (stage != null) launch(stage, 0)
-                handler.postDelayed({ if (!isFinishing) finishAndRemoveTask() }, FINISH_DELAY_MS)
-            }, STAGE_DELAY_MS)
+            if (!isFinishing) finish()
             return
         }
-        if (intent.getStringExtra(EXTRA_ADJACENT) == null ||
-            intent.getStringExtra(EXTRA_STAGE) == null
-        ) {
-            SplitScreen.log("trampoline: missing apps, closing")
-            finishAndRemoveTask()
-        }
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        // Start once we are really the focused full-screen activity: that
-        // is what makes the system treat the adjacent launch as a split.
-        if (!hasFocus || started) return
         started = true
-        val adjacent = intent.getStringExtra(EXTRA_ADJACENT) ?: return
-        val stage = intent.getStringExtra(EXTRA_STAGE) ?: return
-        SplitScreen.log("trampoline focused: next to me $adjacent, in my place $stage")
+        val first = intent.getStringExtra(EXTRA_FIRST)
+        val second = intent.getStringExtra(EXTRA_SECOND)
+        if (first == null || second == null) {
+            SplitScreen.log("pair launch: missing apps, closing")
+            finish()
+            return
+        }
+        SplitScreen.log("pair launch (Be nice method): $first, then $second next to it")
+        if (!launch(first, adjacent = false)) {
+            finish()
+            return
+        }
         handler.postDelayed({
-            if (!launch(adjacent, Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)) {
-                finishAndRemoveTask()
-                return@postDelayed
-            }
-            handler.postDelayed({
-                launch(stage, 0)
-                handler.postDelayed({ finishAndRemoveTask() }, FINISH_DELAY_MS)
-            }, STAGE_DELAY_MS)
-        }, ADJACENT_DELAY_MS)
-        // Never linger if something goes wrong.
-        handler.postDelayed({ if (!isFinishing) finishAndRemoveTask() }, GIVE_UP_MS)
+            launch(second, adjacent = true)
+            finish()
+        }, PAIR_DELAY_MS)
     }
 
-    private fun launch(pkg: String, extraFlags: Int): Boolean {
+    private fun launch(pkg: String, adjacent: Boolean): Boolean {
+        // The launcher intent (MAIN/LAUNCHER) brings a running app's task
+        // forward instead of stacking a second copy of its main screen.
         val launch = packageManager.getLaunchIntentForPackage(pkg)
         if (launch == null) {
-            SplitScreen.log("trampoline: no launch intent for $pkg")
+            SplitScreen.log("pair launch: no launch intent for $pkg")
             return false
         }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or extraFlags)
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (adjacent) launch.addFlags(
+            Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_TASK_ON_HOME
+        )
         return try {
             startActivity(launch)
-            SplitScreen.log("trampoline: started $pkg" + if (extraFlags != 0) " adjacent" else "")
+            SplitScreen.log("pair launch: started $pkg" + if (adjacent) " adjacent" else "")
             true
         } catch (t: Throwable) {
-            SplitScreen.log("trampoline: starting $pkg failed: $t")
+            SplitScreen.log("pair launch: starting $pkg failed: $t")
             false
         }
     }
@@ -93,29 +87,23 @@ class SplitLaunchActivity : Activity() {
         outState.putBoolean(STATE_STARTED, started)
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        super.onDestroy()
-    }
-
     companion object {
-        private const val EXTRA_ADJACENT = "adjacent"
-        private const val EXTRA_STAGE = "stage"
+        private const val EXTRA_FIRST = "first"
+        private const val EXTRA_SECOND = "second"
         private const val STATE_STARTED = "started"
-        private const val ADJACENT_DELAY_MS = 60L
-        private const val STAGE_DELAY_MS = 650L
-        private const val FINISH_DELAY_MS = 450L
-        private const val GIVE_UP_MS = 4000L
 
-        /** [adjacent] opens in the side half, [stage] in the other. */
-        fun start(context: Context, adjacent: String, stage: String) {
+        /** Be nice's default delay between the two launches. */
+        private const val PAIR_DELAY_MS = 500L
+
+        /** [first] opens normally, then [second] next to it (right or bottom). */
+        fun start(context: Context, first: String, second: String) {
             context.startActivity(
                 Intent(context, SplitLaunchActivity::class.java)
-                    .putExtra(EXTRA_ADJACENT, adjacent)
-                    .putExtra(EXTRA_STAGE, stage)
+                    .putExtra(EXTRA_FIRST, first)
+                    .putExtra(EXTRA_SECOND, second)
                     .addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or
-                                Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                                Intent.FLAG_ACTIVITY_NO_ANIMATION
                     )
             )
         }

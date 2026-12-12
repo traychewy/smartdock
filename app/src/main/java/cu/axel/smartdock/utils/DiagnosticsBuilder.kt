@@ -56,7 +56,7 @@ object DiagnosticsBuilder {
         sb.appendLine(SplitScreen.lastAttempt)
         sb.appendLine()
 
-        sb.appendLine("== Native split snapshot (3 apps) ==")
+        sb.appendLine("== Native split snapshot ==")
         sb.appendLine(SplitScreen.layoutSnapshot)
         sb.appendLine()
 

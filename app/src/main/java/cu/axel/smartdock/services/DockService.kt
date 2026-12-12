@@ -223,12 +223,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** Split screen: wait for the dropped app's task, then let it settle. */
         const val SPLIT_WAIT_MS = 4000L
         const val SPLIT_SETTLE_MS = 350L
-        // Partner brought to front before the split action.
-        const val SPLIT_FRONT_SETTLE_MS = 250L
-        // Without Shizuku there is no task list to watch: a fixed wait (Splitz uses 1 s).
-        const val SPLIT_BLIND_WAIT_MS = 900L
-        // After the split action, before reading which side the app is on.
-        const val SPLIT_SIDE_CHECK_MS = 900L
 
         /** How long two windows' copies of one outside touch may be apart. */
         const val OUTSIDE_TOUCH_WINDOW_MS = 120L
@@ -1122,8 +1116,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         SplitScreen.beginAttempt("edge drop: $packageName, zone ${plan.zone}, side $position")
         try {
             if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
-                // No task list without Shizuku: assume an app is in front
-                // and split it; the toggle itself needs no Shizuku.
                 // No task list without Shizuku: the focused app (tracked
                 // from accessibility events) is the partner.
                 val focused = AppUtils.currentApp.takeIf {
@@ -1132,7 +1124,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 }
                 SplitScreen.log("no Shizuku [${DockServiceState.wrapperStatus}]: partner from focus: ${focused ?: "none"}")
                 if (focused != null) splitWithTrampoline(packageName, app, focused, null, null, position)
-                else toggleSplitThenAdjacent(packageName, app, null, null, position)
+                else openWithoutPartner(packageName, app, null, plan.displayId, pinnedShortcutOnly, quiet)
                 return
             }
             val home = homePackage()
@@ -1217,13 +1209,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         "; dropped app running: ${runningTask?.id ?: "no"}"
             )
             if (partner == null) {
-                // Nothing to pair with: open the app, then (for an edge drop)
-                // split it with One UI's own "Select app" picker in the
-                // other half. A Dynamic tap just opens it full screen.
-                if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
-                else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
-                    launchPlain(packageName, app, plan.displayId)
-                if (!quiet) splitWithPicker(packageName, wrapper, position)
+                openWithoutPartner(packageName, app, runningTask, plan.displayId, pinnedShortcutOnly, quiet)
                 return
             }
             splitWithTrampoline(packageName, app, pkgOf(partnerTask!!)!!, partner, wrapper, position)
@@ -1233,13 +1219,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     /**
-     * Native split through [SplitLaunchActivity]: since Android 12L an
-     * adjacent launch only splits when it comes from a full-screen activity,
-     * so the trampoline opens one app next to itself and the other in its
-     * own place. The adjacent app goes to the side stage (right or bottom by
-     * default), so the dropped app is the adjacent one for a right-edge drop.
-     * With Shizuku the result is checked: the halves are swapped if needed,
-     * and if no split came up the accessibility toggle is tried instead.
+     * Native split through [SplitLaunchActivity], which launches a pair the
+     * way Be nice does: the first app normally, then the second next to it.
+     * The second goes to the side stage (right or bottom by default), so it
+     * is the dropped app for a right-edge drop and the partner otherwise.
+     * With Shizuku the result is checked and the halves are swapped if the
+     * dropped app landed on the other side.
      */
     private fun splitWithTrampoline(
         packageName: String, app: App?, partnerPkg: String, partnerTask: Int?,
@@ -1247,29 +1232,25 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     ) {
         if (app != null && app.userHandle != Process.myUserHandle()) {
             // A work-profile app can't be started from the trampoline.
-            toggleSplitThenAdjacent(packageName, app, partnerTask, wrapper, position)
+            SplitScreen.log("work-profile app: opening it full screen")
+            launchPlain(packageName, app, Display.DEFAULT_DISPLAY)
             return
         }
-        val (adjacent, stage) =
-            if (position == 1) packageName to partnerPkg else partnerPkg to packageName
-        SplitScreen.log("trampoline: $adjacent next to it, $stage in its place")
+        val (first, second) =
+            if (position == 1) partnerPkg to packageName else packageName to partnerPkg
         try {
-            SplitLaunchActivity.start(context, adjacent, stage)
+            SplitLaunchActivity.start(context, first, second)
         } catch (t: Throwable) {
-            SplitScreen.log("trampoline failed to start: $t")
-            toggleSplitThenAdjacent(packageName, app, partnerTask, wrapper, position)
+            SplitScreen.log("pair launch failed to start: $t")
+            launchPlain(packageName, app, Display.DEFAULT_DISPLAY)
             return
         }
         if (wrapper == null) return
         splitExecutor.execute {
             try {
                 val up = waitForSplit(wrapper)
-                SplitScreen.log("after trampoline: split showing $up")
+                SplitScreen.log("after pair launch: split showing $up; " + describeSplit(wrapper))
                 if (up) fixSplitSide(wrapper, packageName, partnerTask, position)
-                else collapseHandler.post {
-                    SplitScreen.log("no split from the trampoline: trying the split toggle")
-                    toggleSplitThenAdjacent(packageName, app, partnerTask, wrapper, position)
-                }
                 collapseHandler.post { updateRunningTasks() }
             } catch (t: Throwable) {
                 SplitScreen.log("failed: $t")
@@ -1277,54 +1258,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
     }
 
-    /**
-     * Native split the way Splitz does it (github.com/Dee-Hem/Split-Screen,
-     * GPL-3.0): with the partner app in front, the accessibility "toggle
-     * split screen" action (Android's own split button) splits it, then the
-     * dropped app opens in the other half with FLAG_ACTIVITY_LAUNCH_ADJACENT.
-     * Smart Dock already is an accessibility service, so this needs no
-     * Shizuku; WMShell's moveToSideStage was accepted by One UI but ignored.
-     * With Shizuku the waits follow the real split state instead of fixed
-     * delays, and the halves are swapped if the dropped app landed on the
-     * other side from the edge it was dropped on.
-     */
-    private fun toggleSplitThenAdjacent(
-        packageName: String, app: App?, partner: Int?,
-        wrapper: ActivityManagerWrapper?, position: Int
-    ) {
-        if (partner != null) activityManager.moveTaskToFront(partner, 0)
-        collapseHandler.postDelayed({
-            val toggled = try {
-                performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-            } catch (t: Throwable) {
-                SplitScreen.log("toggle split screen threw: $t")
-                false
-            }
-            SplitScreen.log("toggle split screen action -> $toggled")
-            if (!toggled) {
-                launchPlain(packageName, app, Display.DEFAULT_DISPLAY)
-                return@postDelayed
-            }
-            splitExecutor.execute {
-                try {
-                    val up = waitForSplit(wrapper)
-                    SplitScreen.log(if (wrapper == null) "waited (no task list)" else "split showing: $up")
-                    collapseHandler.post { launchAdjacent(packageName, app) }
-                    if (wrapper != null) fixSplitSide(wrapper, packageName, partner, position)
-                    collapseHandler.post { updateRunningTasks() }
-                } catch (t: Throwable) {
-                    SplitScreen.log("failed: $t")
-                }
-            }
-        }, if (partner != null) SPLIT_FRONT_SETTLE_MS else 0L)
-    }
-
-    /** Worker thread: wait until a task is in a split stage (or a fixed delay without Shizuku). */
-    private fun waitForSplit(wrapper: ActivityManagerWrapper?): Boolean {
-        if (wrapper == null) {
-            Thread.sleep(SPLIT_BLIND_WAIT_MS)
-            return false
-        }
+    /** Worker thread: wait until a task is in a split stage. */
+    private fun waitForSplit(wrapper: ActivityManagerWrapper): Boolean {
         val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
         while (SystemClock.elapsedRealtime() < deadline) {
             if (wrapper.getRunningTasks(8).any {
@@ -1398,54 +1333,20 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     /**
-     * The dropped app is opening full screen with nothing to pair it with:
-     * once it is in front, Android's own split action (the accessibility
-     * "toggle split screen") splits it and One UI fills the other half with
-     * its "Select app" picker, as from Recents. With Shizuku the app's side
-     * is then matched to the edge it was dropped on.
+     * No app to pair with: open the dropped app full screen. Android's
+     * "toggle split screen" action, which once brought up the split app
+     * picker, no longer works since Android 13, so there is no public way to
+     * open One UI's "Select app" picker yet (see the split snapshot).
      */
-    private fun splitWithPicker(packageName: String, wrapper: ActivityManagerWrapper?, position: Int) {
-        SplitScreen.log("no partner: opening the app, then One UI's app picker")
-        splitExecutor.execute {
-            try {
-                var inFront = false
-                if (wrapper == null) Thread.sleep(SPLIT_BLIND_WAIT_MS)
-                else {
-                    val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
-                    while (!inFront && SystemClock.elapsedRealtime() < deadline) {
-                        val top = wrapper.getRunningTasks(1).firstOrNull()
-                        inFront = top != null && (top.topActivity?.packageName
-                            ?: top.baseActivity?.packageName) == packageName &&
-                                SplitScreen.isVisible(top) != false
-                        if (!inFront) Thread.sleep(100)
-                    }
-                }
-                Thread.sleep(SPLIT_FRONT_SETTLE_MS)
-                collapseHandler.post {
-                    val toggled = try {
-                        performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-                    } catch (t: Throwable) {
-                        SplitScreen.log("split action threw: $t")
-                        false
-                    }
-                    SplitScreen.log("app in front: ${if (wrapper == null) "?" else inFront}; split action -> $toggled")
-                    if (!toggled) {
-                        Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
-                        return@post
-                    }
-                    if (wrapper != null) splitExecutor.execute {
-                        try {
-                            Thread.sleep(SPLIT_SIDE_CHECK_MS)
-                            SplitScreen.log("after split action: " + describeSplit(wrapper))
-                            fixSplitSide(wrapper, packageName, null, position)
-                        } catch (_: Throwable) {
-                        }
-                    }
-                }
-            } catch (t: Throwable) {
-                SplitScreen.log("failed: $t")
-            }
-        }
+    private fun openWithoutPartner(
+        packageName: String, app: App?, runningTask: AppTask?, displayId: Int,
+        pinnedShortcutOnly: Boolean, quiet: Boolean
+    ) {
+        SplitScreen.log("no app to pair with: opening it full screen")
+        if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
+        else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
+            launchPlain(packageName, app, displayId)
+        if (!quiet) Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
     }
 
     /** The tasks currently in a split: package, bounds and Samsung stage slot. */
@@ -2146,7 +2047,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0
         ) {
             wakeSnapWatcher()
-            checkForThreeAppSplit()
+            checkSplitLayout()
         }
         if (!isPinned)
             return
@@ -2602,27 +2503,36 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var lastSplitCheckAt = 0L
 
     /**
-     * Windows changed size: if three or more apps share a native split,
-     * save one snapshot of how One UI laid them out (see
-     * SplitScreen.captureLayoutSnapshot). Throttled, off the main thread,
-     * and only with Shizuku.
+     * Windows changed size: if any app is in a native split, save one
+     * snapshot of what is on screen (see SplitScreen.captureLayoutSnapshot):
+     * which components fill the split, including One UI's "Select app"
+     * picker when it shows. Throttled, off the main thread, only with
+     * Shizuku, and only when the layout differs from the last snapshot.
      */
-    private fun checkForThreeAppSplit() {
+    private fun checkSplitLayout() {
         val now = SystemClock.uptimeMillis()
         if (now - lastSplitCheckAt < SPLIT_CHECK_EVERY_MS) return
         lastSplitCheckAt = now
         val wrapper = activityWrapperField?.takeIf { it.isAlive() } ?: return
         splitExecutor.execute {
             try {
-                val split = wrapper.getRunningTasks(16).filter {
-                    SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW
+                val tasks = wrapper.getRunningTasks(16)
+                if (tasks.none { SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW })
+                    return@execute
+                // Everything on screen, split or not: the picker may not be
+                // an ordinary split task.
+                val shown = tasks.filter {
+                    SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW ||
+                            SplitScreen.isVisible(it) == true
                 }
-                if (split.size < 3) return@execute
-                val lines = split.joinToString("\n") {
-                    "  #${it.taskId} ${it.topActivity?.packageName ?: it.baseActivity?.packageName} " +
+                val key = shown.map { it.topActivity?.flattenToShortString() }.sortedBy { it ?: "" }
+                    .joinToString()
+                val lines = shown.joinToString("\n") {
+                    "  #${it.taskId} ${it.topActivity?.flattenToShortString() ?: it.baseActivity?.packageName} " +
+                            "${SplitScreen.modeName(SplitScreen.windowingMode(it))} type ${SplitScreen.activityType(it) ?: "?"} " +
                             "${wrapper.getTaskBounds(it.taskId)} stage ${SplitScreen.stageConfig(it) ?: "?"}"
                 }
-                SplitScreen.captureLayoutSnapshot(lines)
+                SplitScreen.captureLayoutSnapshot(key, lines)
             } catch (_: Throwable) {
             }
         }
