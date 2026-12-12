@@ -1641,6 +1641,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             }
         }
         layoutPill()
+        updateHandleLine()
     }
 
     private fun isCollapsedToStrip() = ::dockLayout.isInitialized && dockLayout.isGone &&
