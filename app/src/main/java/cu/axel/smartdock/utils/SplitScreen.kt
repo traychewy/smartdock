@@ -236,8 +236,46 @@ object SplitScreen {
             sb.appendLine("[$name] ${methods.size}")
             methods.take(70).forEach { sb.appendLine("  $it") }
         }
+        // Their split-related constants (int and String values only).
+        exemptOnce()
+        for (name in listOf("android.app.ActivityOptions", "android.app.WindowConfiguration")) {
+            val constants = try {
+                Class.forName(name, false, null).declaredFields
+                    .filter {
+                        java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                                (it.type == Int::class.javaPrimitiveType || it.type == String::class.java) &&
+                                pattern.containsMatchIn(it.name.replace("_", ""))
+                    }
+                    .mapNotNull { f ->
+                        try {
+                            f.isAccessible = true
+                            "${f.name} = ${f.get(null)}"
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    .sorted()
+            } catch (t: Throwable) {
+                listOf("unreadable: $t")
+            }
+            sb.appendLine("[$name constants] ${constants.size}")
+            constants.take(60).forEach { sb.appendLine("  $it") }
+        }
         return sb.toString().also { splitApiCache = it }
     }
+
+    /**
+     * One UI's split slot positions, as its dumps print them: cellPosition
+     * 72 is "left-bottom" and 24 "left-top", which fits these bits.
+     */
+    const val CELL_LEFT = 8
+    const val CELL_TOP = 16
+    const val CELL_RIGHT = 32
+    const val CELL_BOTTOM = 64
+
+    fun cellPositionName(position: Int): String =
+        (if (position and CELL_LEFT != 0) "left" else if (position and CELL_RIGHT != 0) "right" else "?") +
+                "-" + (if (position and CELL_TOP != 0) "top" else if (position and CELL_BOTTOM != 0) "bottom" else "?")
 
     fun modeName(mode: Int?): String = when (mode) {
         null -> "?"

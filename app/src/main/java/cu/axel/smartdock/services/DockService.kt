@@ -6,6 +6,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.app.Notification
@@ -1039,7 +1040,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     zone, usable.left, usable.top, usable.width(), usable.height()
                 )
                 return DropPlan.Split(
-                    displayId, Rect(half.left, half.top, half.right, half.bottom), zone
+                    displayId, Rect(half.left, half.top, half.right, half.bottom), zone, y
                 )
             }
         }
@@ -1087,8 +1088,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     /** What a drop does; [preview] is the frame shown while dragging. */
     private sealed class DropPlan(val displayId: Int, val preview: Rect) {
         /** One UI split screen on [zone]'s side. */
-        class Split(displayId: Int, preview: Rect, val zone: SnapZones.SnapZone) :
-            DropPlan(displayId, preview)
+        class Split(
+            displayId: Int, preview: Rect, val zone: SnapZones.SnapZone,
+            /** Screen y of the drop, or -1 (a tap, not a drop). */
+            val dropY: Int = -1
+        ) : DropPlan(displayId, preview)
 
         /** Plain floating window at [preview] (tiling off / no Shizuku). */
         class Floating(displayId: Int, preview: Rect) : DropPlan(displayId, preview)
@@ -1153,10 +1157,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     "a split is showing (#${splitTasks.joinToString { "${it.taskId}" }}): LAUNCH_ADJACENT, no shell commands"
                 )
                 SplitScreen.log("split before: " + describeSplit(wrapper))
+                val cell = thirdAppCellPosition(plan, splitTasks, wrapper)
                 if (runningTask != null && modes[runningTask.id] == SplitScreen.MODE_MULTI_WINDOW) {
                     SplitScreen.log("dropped app is already in the split: bringing it forward")
                     activityManager.moveTaskToFront(runningTask.id, 0)
-                } else launchAdjacent(packageName, app)
+                } else if (cell != null) launchIntoCell(packageName, app, cell)
+                else launchAdjacent(packageName, app)
                 // Record what One UI did with it (replaced a half, added a
                 // third app, or went full screen): read-only.
                 splitExecutor.execute {
@@ -1335,6 +1341,64 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             startActivity(intent)
         } catch (e: Exception) {
             launchApp("fullscreen", packageName, null, app, rememberMode = false)
+        }
+    }
+
+    /**
+     * Two apps side by side and a drop on the left or right edge: the One UI
+     * slot for a third app on that side, above or below the app there
+     * depending on where along the edge it was dropped. Null when it doesn't
+     * apply (a tap, a top/bottom edge, a stacked split, or three apps already).
+     */
+    private fun thirdAppCellPosition(
+        plan: DropPlan.Split, splitTasks: List<ActivityManager.RunningTaskInfo>,
+        wrapper: ActivityManagerWrapper
+    ): Int? {
+        if (plan.dropY < 0 || splitTasks.size != 2) return null
+        val side = when (plan.zone) {
+            SnapZones.SnapZone.LEFT_HALF -> SplitScreen.CELL_LEFT
+            SnapZones.SnapZone.RIGHT_HALF -> SplitScreen.CELL_RIGHT
+            else -> return null
+        }
+        val display = DeviceUtils.getDisplayBounds(context, plan.displayId)
+        // Only a left/right split: each half clearly narrower than the screen.
+        val sideBySide = splitTasks.all {
+            val b = wrapper.getTaskBounds(it.taskId) ?: return null
+            b.width() < display.width() * 0.9f
+        }
+        if (!sideBySide) return null
+        return side or if (plan.dropY < display.centerY()) SplitScreen.CELL_TOP else SplitScreen.CELL_BOTTOM
+    }
+
+    /**
+     * Experimental: ask One UI to put the app in its third-app slot. The
+     * dumps show a "cell" stage with positions like 72 (left-bottom), and
+     * Samsung's ActivityOptions has setSplitPosition(int) next to getters
+     * such as launchToTopSideWithAdjacentFlag(), so the adjacent launch is
+     * given that position. One launch, nothing else: if One UI ignores the
+     * option the app takes the side half, as a plain adjacent launch does.
+     */
+    private fun launchIntoCell(packageName: String, app: App?, cell: Int) {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        if (intent == null || (app != null && app.userHandle != Process.myUserHandle())) {
+            launchAdjacent(packageName, app)
+            return
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        val options = ActivityOptions.makeBasic()
+        val applied = try {
+            HiddenApiBypass.invoke(ActivityOptions::class.java, options, "setSplitPosition", cell)
+            true
+        } catch (t: Throwable) {
+            SplitScreen.log("setSplitPosition unavailable: $t")
+            false
+        }
+        SplitScreen.log("third app: adjacent launch with split position $cell (${SplitScreen.cellPositionName(cell)}), option set: $applied")
+        try {
+            startActivity(intent, options.toBundle())
+        } catch (t: Throwable) {
+            SplitScreen.log("launch with split position refused: $t; plain adjacent launch instead")
+            launchAdjacent(packageName, app)
         }
     }
 
