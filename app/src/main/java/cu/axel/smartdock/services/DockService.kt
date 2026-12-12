@@ -211,6 +211,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         const val SNAP_IDLE_MS = 3000L
         const val WRAPPER_RETRY_MS = 2000L
         const val PILL_MAX_SENSITIVITY = 10
+        const val SPLIT_CHECK_EVERY_MS = 3000L
         // WindowManager.LayoutParams.PRIVATE_FLAG_NO_MOVE_ANIMATION (hidden).
         private const val PRIVATE_FLAG_NO_MOVE_ANIMATION = 0x40
         // Share of the dock's height the pill must be dragged to keep it.
@@ -2045,7 +2046,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // while nothing moves).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
             event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0
-        ) wakeSnapWatcher()
+        ) {
+            wakeSnapWatcher()
+            checkForThreeAppSplit()
+        }
         if (!isPinned)
             return
 
@@ -2496,6 +2500,35 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     // in the last few seconds; window-bounds events wake it up again.
     private val snapHandler = Handler(Looper.getMainLooper())
     private var snapRunning = false
+
+    private var lastSplitCheckAt = 0L
+
+    /**
+     * Windows changed size: if three or more apps share a native split,
+     * save one snapshot of how One UI laid them out (see
+     * SplitScreen.captureLayoutSnapshot). Throttled, off the main thread,
+     * and only with Shizuku.
+     */
+    private fun checkForThreeAppSplit() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastSplitCheckAt < SPLIT_CHECK_EVERY_MS) return
+        lastSplitCheckAt = now
+        val wrapper = activityWrapperField?.takeIf { it.isAlive() } ?: return
+        splitExecutor.execute {
+            try {
+                val split = wrapper.getRunningTasks(16).filter {
+                    SplitScreen.windowingMode(it) == SplitScreen.MODE_MULTI_WINDOW
+                }
+                if (split.size < 3) return@execute
+                val lines = split.joinToString("\n") {
+                    "  #${it.taskId} ${it.topActivity?.packageName ?: it.baseActivity?.packageName} " +
+                            "${wrapper.getTaskBounds(it.taskId)}"
+                }
+                SplitScreen.captureLayoutSnapshot(lines)
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     private fun startSnapWatcher() = wakeSnapWatcher()
 

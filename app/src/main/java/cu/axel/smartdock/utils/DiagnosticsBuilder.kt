@@ -56,6 +56,10 @@ object DiagnosticsBuilder {
         sb.appendLine(SplitScreen.lastAttempt)
         sb.appendLine()
 
+        sb.appendLine("== Native split snapshot (3 apps) ==")
+        sb.appendLine(SplitScreen.layoutSnapshot)
+        sb.appendLine()
+
         sb.appendLine("== Displays ==")
         val displays = DeviceUtils.getDisplays(context)
         if (displays.isEmpty()) sb.appendLine("  (none)")

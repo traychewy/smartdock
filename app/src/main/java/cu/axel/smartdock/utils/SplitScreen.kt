@@ -53,7 +53,65 @@ object SplitScreen {
 
     fun init(context: Context) {
         logFile = File(context.filesDir, "split_last_attempt.txt")
+        snapshotFile = File(context.filesDir, "split_layout_snapshot.txt")
     }
+
+    // ---- Native three-app split snapshot ----
+    // One UI builds its three-app split internally; no public API reaches
+    // it. When three or more apps are seen in a split, one snapshot of how
+    // the system arranged them (tasks, root tasks, WMShell state, Samsung
+    // services) is saved, read-only, to work out how to open it ourselves.
+
+    @Volatile
+    private var snapshotFile: File? = null
+
+    @Volatile
+    private var lastSnapshotAt = 0L
+
+    val layoutSnapshot: String
+        get() = try {
+            snapshotFile?.takeIf { it.exists() }?.readText()
+        } catch (_: Throwable) {
+            null
+        } ?: "none yet: open three apps in split screen (Edge panel or Recents), then come back here"
+
+    /** Worker thread. [tasks] already holds the split tasks' modes and bounds. */
+    fun captureLayoutSnapshot(tasks: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastSnapshotAt < SNAPSHOT_EVERY_MS) return
+        lastSnapshotAt = now
+        val sb = StringBuilder()
+        sb.appendLine("${java.util.Date(now)}")
+        sb.appendLine("Tasks:")
+        sb.appendLine(tasks)
+        fun section(title: String, command: String, maxChars: Int) {
+            val (exit, out, err) = DeviceUtils.runViaShizukuVerbose(command)
+            sb.appendLine("-- $title (exit $exit) --")
+            sb.appendLine(out.trim().ifBlank { "<no output> ${err.trim().take(200)}" }.take(maxChars))
+        }
+        section("root tasks", "am stack list 2>&1 | head -60", 3500)
+        section(
+            "WMShell split state",
+            "$WMSHELL 2>&1 | grep -iE 'split|stage|cell|multi|position|ratio|bounds' | head -120",
+            5000
+        )
+        section(
+            "Samsung services",
+            "service list 2>&1 | grep -iE 'multi|split|window|task|stage|desk' | head -30",
+            2000
+        )
+        section(
+            "cmd services",
+            "cmd -l 2>&1 | grep -iE 'multi|split|window|task|stage|desk' | tr '\\n' ' '",
+            800
+        )
+        try {
+            snapshotFile?.writeText(sb.toString())
+        } catch (_: Throwable) {
+        }
+    }
+
+    private const val SNAPSHOT_EVERY_MS = 60_000L
 
     /** Log of the last edge-drop split, step by step. */
     val lastAttempt: String
