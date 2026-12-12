@@ -29,6 +29,17 @@ class SplitLaunchActivity : Activity() {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
+        // Recreated anyway (the split resized it): the adjacent app is
+        // already open, so only put the other app in this half and leave.
+        started = savedInstanceState?.getBoolean(STATE_STARTED) == true
+        if (started) {
+            val stage = intent.getStringExtra(EXTRA_STAGE)
+            handler.postDelayed({
+                if (stage != null) launch(stage, 0)
+                handler.postDelayed({ if (!isFinishing) finishAndRemoveTask() }, FINISH_DELAY_MS)
+            }, STAGE_DELAY_MS)
+            return
+        }
         if (intent.getStringExtra(EXTRA_ADJACENT) == null ||
             intent.getStringExtra(EXTRA_STAGE) == null
         ) {
@@ -77,6 +88,11 @@ class SplitLaunchActivity : Activity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_STARTED, started)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -85,6 +101,7 @@ class SplitLaunchActivity : Activity() {
     companion object {
         private const val EXTRA_ADJACENT = "adjacent"
         private const val EXTRA_STAGE = "stage"
+        private const val STATE_STARTED = "started"
         private const val ADJACENT_DELAY_MS = 60L
         private const val STAGE_DELAY_MS = 650L
         private const val FINISH_DELAY_MS = 450L

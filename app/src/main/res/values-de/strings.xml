@@ -503,11 +503,14 @@
     <string name="pill_width_title">Breite der Pille</string>
     <string name="pill_thickness_title">Dicke der Pille</string>
     <string name="pill_offset_title">Abstand der Pille vom unteren Rand</string>
+    <string name="look_edit_title">Aussehen anpassen für</string>
+    <string name="look_edit_summary">%s · Dock-Breite, Dock-Höhe und die Pille unten gelten für dieses Aussehen</string>
+    <string name="look_unfolded">Aufgeklappt</string>
+    <string name="look_folded">Zugeklappt</string>
+    <string name="look_landscape">Querformat</string>
     <string name="pill_swipe_sensitivity_title">Wischempfindlichkeit der Pille</string>
     <string name="pill_swipe_sensitivity_summary">Höher reagiert auf kürzeres Wischen, bevor die Home-Geste des Systems übernimmt</string>
     <string name="pill_color_title">Farbe der Pille</string>
     <string name="pill_color_summary">Farbe und Deckkraft der Pille</string>
     <!-- Fold awareness -->
-    <string name="hide_on_cover_screen_title">Auf dem Außendisplay ausblenden</string>
-    <string name="hide_on_cover_screen_summary">Wenn das Fold zugeklappt ist, werden Dock und Pille ausgeblendet; beim Aufklappen kommen sie zurück</string>
 </resources>

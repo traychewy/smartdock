@@ -504,11 +504,14 @@
     <string name="pill_width_title">ਪਿੱਲ ਦੀ ਚੌੜਾਈ</string>
     <string name="pill_thickness_title">ਪਿੱਲ ਦੀ ਮੋਟਾਈ</string>
     <string name="pill_offset_title">ਹੇਠਲੇ ਕਿਨਾਰੇ ਤੋਂ ਪਿੱਲ ਦੀ ਉਚਾਈ</string>
+    <string name="look_edit_title">ਇਸ ਦਿੱਖ ਲਈ ਬਦਲਾਅ</string>
+    <string name="look_edit_summary">%s · ਡੌਕ ਦੀ ਚੌੜਾਈ, ਡੌਕ ਦੀ ਉਚਾਈ ਅਤੇ ਹੇਠਾਂ ਵਾਲੀ ਪਿੱਲ ਇਸ ਦਿੱਖ ਉੱਤੇ ਲਾਗੂ ਹੁੰਦੇ ਹਨ</string>
+    <string name="look_unfolded">ਖੁੱਲ੍ਹਾ</string>
+    <string name="look_folded">ਮੁੜਿਆ ਹੋਇਆ</string>
+    <string name="look_landscape">ਲੇਟਵਾਂ</string>
     <string name="pill_swipe_sensitivity_title">ਪਿੱਲ ਸਵਾਈਪ ਸੰਵੇਦਨਸ਼ੀਲਤਾ</string>
     <string name="pill_swipe_sensitivity_summary">ਵੱਧ ਮੁੱਲ ਛੋਟੇ ਸਵਾਈਪ ਉੱਤੇ ਜਵਾਬ ਦਿੰਦਾ ਹੈ, ਸਿਸਟਮ ਦੇ ਹੋਮ ਇਸ਼ਾਰੇ ਤੋਂ ਪਹਿਲਾਂ</string>
     <string name="pill_color_title">ਪਿੱਲ ਦਾ ਰੰਗ</string>
     <string name="pill_color_summary">ਪਿੱਲ ਦਾ ਰੰਗ ਅਤੇ ਧੁੰਦਲਾਪਣ</string>
     <!-- Fold awareness -->
-    <string name="hide_on_cover_screen_title">ਕਵਰ ਸਕਰੀਨ ਤੇ ਲੁਕਾਓ</string>
-    <string name="hide_on_cover_screen_summary">Fold ਬੰਦ ਹੋਣ ਤੇ ਡੌਕ ਅਤੇ ਪਿੱਲ ਲੁਕ ਜਾਂਦੇ ਹਨ; ਖੋਲ੍ਹਣ ਤੇ ਵਾਪਸ ਆ ਜਾਂਦੇ ਹਨ</string>
 </resources>

@@ -503,11 +503,14 @@
     <string name="pill_width_title">小横条宽度</string>
     <string name="pill_thickness_title">小横条粗细</string>
     <string name="pill_offset_title">小横条距底部高度</string>
+    <string name="look_edit_title">正在自定义的外观</string>
+    <string name="look_edit_summary">%s · 下方的程序坞宽度、高度和小横条适用于此外观</string>
+    <string name="look_unfolded">展开</string>
+    <string name="look_folded">折叠</string>
+    <string name="look_landscape">横屏</string>
     <string name="pill_swipe_sensitivity_title">小横条滑动灵敏度</string>
     <string name="pill_swipe_sensitivity_summary">数值越高，滑动越短即可触发，抢在系统主页手势之前</string>
     <string name="pill_color_title">小横条颜色</string>
     <string name="pill_color_summary">小横条的颜色和不透明度</string>
     <!-- Fold awareness -->
-    <string name="hide_on_cover_screen_title">在封面屏上隐藏</string>
-    <string name="hide_on_cover_screen_summary">Fold 合上时隐藏程序坞和小横条；展开后重新显示</string>
 </resources>

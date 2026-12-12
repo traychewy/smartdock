@@ -51,6 +51,14 @@
             android:key="center_running_apps"
             android:title="@string/center_running_apps_title" />
 
+        <ListPreference
+            android:defaultValue="unfolded"
+            android:entries="@array/look_names"
+            android:entryValues="@array/look_values"
+            android:key="look_edit"
+            android:summary="@string/look_edit_summary"
+            android:title="@string/look_edit_title" />
+
         <cu.axel.smartdock.preferences.SliderPreference
             android:defaultValue="100"
             android:key="dock_width"
@@ -96,12 +104,6 @@
             android:summary="@string/split_on_edge_drop_summary"
             android:title="@string/split_on_edge_drop_title" />
 
-
-        <SwitchPreferenceCompat
-            android:defaultValue="true"
-            android:key="hide_on_cover_screen"
-            android:summary="@string/hide_on_cover_screen_summary"
-            android:title="@string/hide_on_cover_screen_title" />
 
         <cu.axel.smartdock.preferences.SliderPreference
             android:defaultValue="120"

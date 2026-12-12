@@ -43,6 +43,17 @@
         <item>dynamic</item>
     </string-array>
 	
+    <string-array name="look_names">
+        <item>@string/look_unfolded</item>
+        <item>@string/look_folded</item>
+        <item>@string/look_landscape</item>
+    </string-array>
+    <string-array name="look_values">
+        <item>unfolded</item>
+        <item>folded</item>
+        <item>landscape</item>
+    </string-array>
+
 	<string-array name="layouts">
 		<item>@string/phone</item>
 		<item>@string/tablet</item>

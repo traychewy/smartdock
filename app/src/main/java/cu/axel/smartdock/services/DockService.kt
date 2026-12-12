@@ -69,6 +69,7 @@ import android.view.animation.Animation
 import android.view.animation.AnimationUtils
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -127,6 +128,7 @@ import cu.axel.smartdock.models.WINDOWING_MODE_FREEFORM
 import cu.axel.smartdock.preferences.NAV_LONG_ACTIONS
 import cu.axel.smartdock.receivers.BatteryStatsReceiver
 import cu.axel.smartdock.receivers.SoundEventsReceiver
+import cu.axel.smartdock.utils.DockLooks
 import cu.axel.smartdock.utils.AppUtils
 import cu.axel.smartdock.utils.ColorUtils
 import cu.axel.smartdock.utils.ColorUtils.getMainColors
@@ -163,6 +165,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import java.io.File
 import java.io.UnsupportedEncodingException
@@ -204,13 +207,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         /** Room above the dock while animating (0: no overshoot to make room for). */
         const val BOUNCE_HEADROOM_DP = 0
 
-        /** Below this smallest width (dp) the Fold is folded: cover screen. */
-        const val COVER_SCREEN_MAX_SW_DP = 600
-
         /** Snap watcher sleeps after this long without window movement. */
         const val SNAP_IDLE_MS = 3000L
         const val WRAPPER_RETRY_MS = 2000L
         const val PILL_MAX_SENSITIVITY = 10
+        // WindowManager.LayoutParams.PRIVATE_FLAG_NO_MOVE_ANIMATION (hidden).
+        private const val PRIVATE_FLAG_NO_MOVE_ANIMATION = 0x40
         // Share of the dock's height the pill must be dragged to keep it.
         const val PILL_DRAG_COMMIT = 0.35f
         const val WRAPPER_DEAD_RETRY_MS = 30000L
@@ -355,6 +357,18 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var appsOrbContainer: FrameLayout? = null
     private var appsOrbX = 0
     private var handleLine: View? = null
+    // The pill lives in its own small window, centred at the bottom, that
+    // never moves: the dock window no longer shrinks to the pill (that
+    // resize is what sent the pill flying in from the top or side and left
+    // it off-centre).
+    private var pillWindow: FrameLayout? = null
+    private lateinit var pillParams: WindowManager.LayoutParams
+    private var pillWindowShown = false
+    private var pillDownInStrip = false
+    // Height of the system's bottom gesture strip, from the window insets.
+    private var gestureInsetPx = 0
+    // Folded / unfolded / landscape: which look's settings apply now.
+    private var currentLook = DockLooks.UNFOLDED
     private var collapsedDownX = 0f
     private var collapsedDownY = 0f
     // Pill drag: the dock follows the finger up from the pill.
@@ -1100,7 +1114,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 // No task list without Shizuku: the focused app (tracked
                 // from accessibility events) is the partner.
                 val focused = AppUtils.currentApp.takeIf {
-                    it.isNotBlank() && it != packageName && it !in homePackages()
+                    it.isNotBlank() && it != packageName && it !in homePackages() &&
+                            packageManager.getLaunchIntentForPackage(it) != null
                 }
                 SplitScreen.log("no Shizuku [${DockServiceState.wrapperStatus}]: partner from focus: ${focused ?: "none"}")
                 if (focused != null) splitWithTrampoline(packageName, app, focused, null, null, position)
@@ -1154,6 +1169,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     else pkg in homes || pkg == home
                     if (SplitScreen.isVisible(t) == false) continue
                     if (isHome) return@run null
+                    // System overlays that run as tasks (Samsung's gesture
+                    // service "navillera", for one) can't be opened: skip
+                    // anything without a launcher entry.
+                    if (packageManager.getLaunchIntentForPackage(pkg) == null) continue
                     // A pop-up over the app is not what gets split: look under it.
                     if (modes[t.taskId] == SplitScreen.MODE_FREEFORM) continue
                     return@run t
@@ -1435,7 +1454,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
         val params = (container.layoutParams as? WindowManager.LayoutParams)
             ?: Utils.makeWindowParams(size, size + headroom, context, preferSecondaryDisplay)
-        val shown = dockLayout.isVisible && dock!!.isVisible && !onCoverScreen
+        val shown = dockLayout.isVisible && dock!!.isVisible
         params.width = size
         params.height = size + headroom
         params.gravity = Gravity.BOTTOM or Gravity.START
@@ -1494,12 +1513,12 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     // old invisible full-width strip is used.
 
     private fun pillWidthPx() = Utils.dpToPx(
-        context, (sharedPreferences.getString("pill_width", "120")!!.toIntOrNull() ?: 120)
+        context, (DockLooks.getString(sharedPreferences, "pill_width", currentLook, "120").toIntOrNull() ?: 120)
             .coerceIn(PILL_MIN_WIDTH_DP, PILL_MAX_WIDTH_DP)
     )
 
     private fun pillThicknessPx() = Utils.dpToPx(
-        context, (sharedPreferences.getString("pill_thickness", "4")!!.toIntOrNull() ?: 4)
+        context, (DockLooks.getString(sharedPreferences, "pill_thickness", currentLook, "4").toIntOrNull() ?: 4)
             .coerceIn(PILL_MIN_THICKNESS_DP, PILL_MAX_THICKNESS_DP)
     )
 
@@ -1517,13 +1536,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     }
 
     private fun pillOffsetPx() = Utils.dpToPx(
-        context, (sharedPreferences.getString("pill_offset", "4")!!.toIntOrNull() ?: 4)
+        context, (DockLooks.getString(sharedPreferences, "pill_offset", currentLook, "4").toIntOrNull() ?: 4)
             .coerceIn(0, PILL_MAX_OFFSET_DP)
     )
 
     private fun pillColor(): Int {
-        val rgb = ColorUtils.toColor(sharedPreferences.getString("pill_color", "#FFFFFF") ?: "#FFFFFF")
-        val alpha = sharedPreferences.getInt("pill_alpha", 230).coerceIn(0, 255)
+        val rgb = ColorUtils.toColor(DockLooks.getString(sharedPreferences, "pill_color", currentLook, "#FFFFFF"))
+        val alpha = DockLooks.getInt(sharedPreferences, "pill_alpha", currentLook, 230).coerceIn(0, 255)
         return (rgb and 0x00FFFFFF) or (alpha shl 24)
     }
 
@@ -1536,46 +1555,105 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             // A faint edge keeps a light pill visible on light wallpapers.
             setStroke(Utils.dpToPx(context, 1).coerceAtLeast(1), 0x33000000)
         }
-        (line.layoutParams as? LinearLayout.LayoutParams)?.let {
+        (line.layoutParams as? FrameLayout.LayoutParams)?.let {
             it.width = pillWidthPx()
             it.height = thickness
-            it.bottomMargin = if (showHandleLine()) pillOffsetPx() else 0
+            it.bottomMargin = pillLiftPx()
+            it.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             line.layoutParams = it
         }
     }
 
-    /** Top of the collapsed window above the screen bottom. */
-    private fun collapsedHeightPx(): Int = if (showHandleLine())
-        pillOffsetPx() + pillThicknessPx() + Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
-    else Utils.dpToPx(context, sharedPreferences.getString("dock_activation_area", "10")!!.toInt())
+    private fun gestureStripOf(insets: WindowInsets?): Int =
+        insets?.getInsets(WindowInsets.Type.mandatorySystemGestures())?.bottom ?: 0
 
-    /** Shrink the collapsed dock window to the pill (or the old strip). */
-    private fun applyCollapsedGeometry() {
-        if (showHandleLine()) {
-            styleHandleLine()
-            dockLayoutParams.width = pillWidthPx() + 2 * Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
-            dockLayoutParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            dockLayoutParams.x = 0
-        } else applyDockWidth(update = false)
-        dockLayoutParams.height = collapsedHeightPx()
-        dockLayoutParams.y = 0
+    /**
+     * Height of the system's bottom gesture strip. A touch that starts in it
+     * belongs to the home gesture whatever window is on top (Android lets no
+     * app take that over), so the pill sits right on top of the strip.
+     */
+    private fun systemGestureStripPx(): Int {
+        if (gestureInsetPx <= 0) {
+            val fromWindows = maxOf(
+                gestureStripOf(pillWindow?.rootWindowInsets),
+                gestureStripOf(dock?.rootWindowInsets)
+            )
+            if (fromWindows > 0) gestureInsetPx = fromWindows
+        }
+        if (gestureInsetPx > 0) return gestureInsetPx
+        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (id != 0) resources.getDimensionPixelSize(id) else 0
+    }
+
+    /** Height of the pill line above the screen bottom: on top of the gesture strip, or higher if set. */
+    private fun pillLiftPx() = maxOf(pillOffsetPx(), systemGestureStripPx())
+
+    /**
+     * Size the pill window: wider than the line, reaching above it for an
+     * easy grab, and down to the screen edge so the line can rise from it.
+     * Always bottom-centre, never moved.
+     */
+    private fun layoutPill() {
+        val window = pillWindow ?: return
+        styleHandleLine()
+        val pad = Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
+        pillParams.width = pillWidthPx() + 4 * pad
+        pillParams.height = pillLiftPx() + pillThicknessPx() + 2 * pad
+        pillParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        pillParams.x = 0
+        pillParams.y = 0
         try {
-            windowManager.updateViewLayout(dock, dockLayoutParams)
+            windowManager.updateViewLayout(window, pillParams)
         } catch (_: Exception) {
         }
+    }
+
+    private fun setPillWindowShown(shown: Boolean) {
+        val window = pillWindow ?: return
+        if (shown == pillWindowShown) return
+        pillWindowShown = shown
+        // INVISIBLE, not GONE: the window keeps receiving insets.
+        window.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        pillParams.flags = if (shown)
+            pillParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        else pillParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        try {
+            windowManager.updateViewLayout(window, pillParams)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Collapsed: the dock window keeps its size and place but stops taking
+     * touches (no resize, so nothing jumps); the pill window takes over.
+     */
+    private fun applyCollapsedGeometry() {
+        if (dock != null && ::dockLayoutParams.isInitialized) {
+            applyDockWidth(update = false)
+            dockLayoutParams.height = dockHeight
+            dockLayoutParams.y = dockOffsetPx()
+            dockLayoutParams.flags =
+                dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            dock!!.setPadding(0, 0, 0, 0)
+            try {
+                windowManager.updateViewLayout(dock, dockLayoutParams)
+            } catch (_: Exception) {
+            }
+        }
+        layoutPill()
     }
 
     private fun isCollapsedToStrip() = ::dockLayout.isInitialized && dockLayout.isGone &&
             dock?.isVisible == true
 
     /**
-     * Bring the collapsed dock back from a swipe up or a tap on the bottom
-     * strip, with a light haptic tick like the One UI taskbar. Uses the
-     * view's feedback, so it follows the system "touch interactions"
-     * vibration setting.
+     * Bring the collapsed dock back from a swipe up or a tap on the pill,
+     * with a light haptic tick like the One UI taskbar. Uses the view's
+     * feedback, so it follows the system "touch interactions" vibration
+     * setting.
      */
     private fun summonDock() {
-        dock?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        (pillWindow ?: dock)?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         showDock()
     }
 
@@ -1585,13 +1663,121 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
      */
     private fun showHandleLine() = true
 
-    /** The line shows on the collapsed strip only. */
+    /** The pill shows while the dock is collapsed; mid-drag it only fades out. */
     private fun updateHandleLine() {
         val line = handleLine ?: return
-        line.visibility = if (showHandleLine() && ::dockLayout.isInitialized && dockLayout.isGone)
-            View.VISIBLE else View.GONE
+        if (pillDragging) {
+            // Keep the window touchable: the drag's touches still come here.
+            line.alpha = 0f
+            return
+        }
+        line.alpha = 1f
+        setPillWindowShown(isCollapsedToStrip())
     }
 
+    /** No slide animation when a window's size or place changes. */
+    private fun disableWindowMoveAnimation(params: WindowManager.LayoutParams) {
+        params.windowAnimations = 0
+        try {
+            HiddenApiBypass.addHiddenApiExemptions("L")
+            val field = WindowManager.LayoutParams::class.java.getField("privateFlags")
+            field.setInt(params, field.getInt(params) or PRIVATE_FLAG_NO_MOVE_ANIMATION)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun createPillWindow() {
+        val container = FrameLayout(context)
+        val line = View(context)
+        container.addView(
+            line, FrameLayout.LayoutParams(
+                pillWidthPx(), pillThicknessPx(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+        )
+        handleLine = line
+        pillParams = Utils.makeWindowParams(1, 1, context, preferSecondaryDisplay)
+        pillParams.flags = pillParams.flags or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        // Placed against the real screen edge, whatever bars an app shows
+        // or hides (that is what pushed it off-centre in some apps).
+        pillParams.fitInsetsTypes = 0
+        pillParams.layoutInDisplayCutoutMode =
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        disableWindowMoveAnimation(pillParams)
+        val pad = Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
+        pillParams.width = pillWidthPx() + 4 * pad
+        pillParams.height = pillLiftPx() + pillThicknessPx() + 2 * pad
+        pillParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        pillParams.x = 0
+        pillParams.y = 0
+        container.visibility = View.INVISIBLE
+        pillWindowShown = false
+        container.setOnApplyWindowInsetsListener { view, insets ->
+            val strip = gestureStripOf(insets)
+            if (strip > 0 && strip != gestureInsetPx) {
+                gestureInsetPx = strip
+                view.post { layoutPill() }
+            }
+            insets
+        }
+        container.setOnTouchListener { _, event -> onPillTouch(event) }
+        pillWindow = container
+        windowManager.addView(container, pillParams)
+        styleHandleLine()
+    }
+
+    /** Swipe up on the pill pulls the dock up under the finger; a tap brings it back. */
+    private fun onPillTouch(motionEvent: MotionEvent): Boolean {
+        val dy = collapsedDownY - motionEvent.rawY
+        when (motionEvent.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                // Inside the gesture strip the system takes the touch anyway:
+                // leave it alone rather than fight the home gesture.
+                val screenBottom = DeviceUtils.getDisplayBounds(context, dockDisplayId()).bottom
+                pillDownInStrip = motionEvent.rawY >= screenBottom - systemGestureStripPx()
+                if (pillDownInStrip) return false
+                collapsedDownX = motionEvent.rawX
+                collapsedDownY = motionEvent.rawY
+                pillDragging = false
+                pillThresholdPx = pillSwipeThresholdPx()
+                pillVelocity?.recycle()
+                pillVelocity = VelocityTracker.obtain()
+                pillVelocity?.addMovement(motionEvent)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (pillDownInStrip) return false
+                pillVelocity?.addMovement(motionEvent)
+                onPillDrag(dy)
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (pillDownInStrip) return false
+                pillVelocity?.addMovement(motionEvent)
+                pillVelocity?.computeCurrentVelocity(1000)
+                val upVelocity = -(pillVelocity?.yVelocity ?: 0f)
+                pillVelocity?.recycle()
+                pillVelocity = null
+                val cancelled = motionEvent.actionMasked == MotionEvent.ACTION_CANCEL
+                if (pillDragging) {
+                    if (cancelled) {
+                        pillDragging = false
+                        finishDockShow()
+                    } else endPillDrag(dy, upVelocity)
+                } else if (cancelled) {
+                    if (dy >= pillThresholdPx / 2f && dy > 0) summonDock()
+                } else {
+                    val slop = ViewConfiguration.get(context).scaledTouchSlop
+                    if (hypot(motionEvent.rawX - collapsedDownX, dy) < slop) summonDock()
+                    else if (upVelocity > ViewConfiguration.get(context).scaledMinimumFlingVelocity)
+                        summonDock()
+                }
+            }
+        }
+        return true
+    }
 
     private fun dismissAppContextMenus() {
         for (menu in listOf(dockAppContextMenu, appContextMenu)) {
@@ -1661,7 +1847,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     private fun applyDockWidth(update: Boolean = true) {
         setDockWidthPercent(
-            DockResize.parsePercent(sharedPreferences.getString("dock_width", "100")), update
+            DockResize.parsePercent(DockLooks.getString(sharedPreferences, "dock_width", currentLook, "100")), update
         )
     }
 
@@ -1718,7 +1904,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             resizeRightEdge = rightEdge
             resizeDownRawX = downRawX
             resizeStartPercent =
-                DockResize.parsePercent(sharedPreferences.getString("dock_width", "100"))
+                DockResize.parsePercent(DockLooks.getString(sharedPreferences, "dock_width", currentLook, "100"))
             resizePercent = resizeStartPercent
         }
 
@@ -1736,7 +1922,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         override fun onResizeEnd(rawX: Float) {
             onResizeMove(rawX)
             dockResizing = false
-            sharedPreferences.edit().putString("dock_width", resizePercent.toString()).apply()
+            sharedPreferences.edit()
+                .putString(DockLooks.key("dock_width", currentLook), resizePercent.toString()).apply()
             scheduleDockCollapse()
         }
     }
@@ -1779,7 +1966,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     /** Gap between the dock and the bottom of the screen while it is shown. */
     private fun dockOffsetPx(): Int = Utils.dpToPx(
         context,
-        (sharedPreferences.getString("dock_bottom_offset", "0")!!.toIntOrNull() ?: 0)
+        (DockLooks.getString(sharedPreferences, "dock_bottom_offset", currentLook, "0").toIntOrNull() ?: 0)
             .coerceIn(0, MAX_DOCK_OFFSET_DP)
     )
 
@@ -1788,8 +1975,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     private fun applyDockOffset() {
         if (!::dockLayoutParams.isInitialized || dock == null) return
-        // Collapsed, the window is the activation strip: keep it on the edge.
-        val y = if (::dockLayout.isInitialized && dockLayout.isVisible) dockOffsetPx() else 0
+        val y = dockOffsetPx()
         if (dockLayoutParams.y != y) {
             dockLayoutParams.y = y
             try {
@@ -2313,7 +2499,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private fun startSnapWatcher() = wakeSnapWatcher()
 
     private fun wakeSnapWatcher() {
-        if (snapRunning || onCoverScreen) return
+        if (snapRunning) return
         if (!sharedPreferences.getBoolean("enable_snap_zones", false)) return
         snapRunning = true
         snapLastMoveAt = SystemClock.elapsedRealtime()
@@ -2322,7 +2508,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     private fun snapTick() {
         val idle = SystemClock.elapsedRealtime() - snapLastMoveAt > SNAP_IDLE_MS && !snapDragging
-        if (idle || !sharedPreferences.getBoolean("enable_snap_zones", false) || onCoverScreen) {
+        if (idle || !sharedPreferences.getBoolean("enable_snap_zones", false)) {
             snapRunning = false
             if (snapPreview != null) hideSnapPreview()
             return
@@ -2538,6 +2724,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         applyDockWidth(update = false)
         dockLayoutParams.height = dockHeight + headroom
         dockLayoutParams.y = dockOffsetPx()
+        dockLayoutParams.flags =
+            dockLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         dock!!.setPadding(0, headroom, 0, 0)
         windowManager.updateViewLayout(dock, dockLayoutParams)
 
@@ -2556,6 +2744,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
 
     /** Slide the dock (and apps button) from wherever they are to rest. */
     private fun finishDockShow() {
+        updateHandleLine()
         dockLayout.animate().translationY(0f)
             .setDuration(SHOW_ANIM_MS)
             .setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
@@ -2593,7 +2782,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val line = handleLine ?: return
         if (!line.isVisible) return
         line.animate().cancel()
-        line.translationY = collapsedHeightPx().toFloat()
+        // From just below the screen edge: the window reaches down to it.
+        line.translationY = (pillLiftPx() + pillThicknessPx()).toFloat()
         line.animate().translationY(0f)
             .setDuration(SHOW_ANIM_MS)
             .setInterpolator(DecelerateInterpolator(SLIDE_DECELERATION))
@@ -3722,7 +3912,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             applyDockWidth()
             updateAppsOrb()
         }
-        else if (preference == "dock_width") {
+        else if (DockLooks.baseOf(preference) == "dock_width") {
             if (!dockResizing) applyDockWidth()
         } else if (preference == "dock_edge_resize")
             updateDockGestureExclusion()
@@ -3736,7 +3926,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateDockShape()
             applyTheme()
             updateAppsOrb()
-        } else if (preference == "dock_bottom_offset") {
+        } else if (DockLooks.baseOf(preference) == "dock_bottom_offset") {
             applyDockOffset()
             updateAppsOrb()
         } else if (preference == "separate_apps_button") {
@@ -3745,11 +3935,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateAppsOrb()
         } else if (preference == "enable_snap_zones") {
             wakeSnapWatcher()
-        } else if (preference == "hide_on_cover_screen") {
-            applyCoverScreenState(resources.configuration)
         } else if (preference == "show_handle_line" || preference.startsWith("pill_")) {
-            styleHandleLine()
-            if (isCollapsedToStrip()) applyCollapsedGeometry()
+            if (isCollapsedToStrip()) applyCollapsedGeometry() else layoutPill()
             updateHandleLine()
             }
         else if (preference == "handle_position")
@@ -3900,9 +4087,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // configuration, so nothing is lost by skipping the update here.
         if (!::context.isInitialized) return
 
-        // Folded / unfolded: the Fold's cover and main screens are the same
-        // display with a different size.
-        applyCoverScreenState(newConfig)
+        // Folded / unfolded / landscape: each has its own look.
+        applyLook(newConfig)
         orientation = newConfig.orientation
         orientationValue =
             if (orientation == Configuration.ORIENTATION_PORTRAIT) "" else "_landscape"
@@ -3913,6 +4099,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         // The width is a percent of the display width, which rotation
         // changes.
         applyDockWidth()
+        layoutPill()
         updateAppsOrb()
         if (appMenuVisible)
             hideAppMenu()
@@ -4557,54 +4744,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             if (view === dock) onDockOutsideTouch()
             return false
         }
-        if (view === dock && ::dockLayout.isInitialized && (pillDragging || dockLayout.isGone)) {
-            // Collapsed: the window is the pill. Dragging up pulls the dock
-            // up under the finger; a tap brings it back.
-            val dy = collapsedDownY - motionEvent.rawY
-            when (motionEvent.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    collapsedDownX = motionEvent.rawX
-                    collapsedDownY = motionEvent.rawY
-                    pillDragging = false
-                    pillThresholdPx = pillSwipeThresholdPx()
-                    pillVelocity?.recycle()
-                    pillVelocity = VelocityTracker.obtain()
-                    pillVelocity?.addMovement(motionEvent)
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    pillVelocity?.addMovement(motionEvent)
-                    onPillDrag(dy)
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    pillVelocity?.addMovement(motionEvent)
-                    pillVelocity?.computeCurrentVelocity(1000)
-                    val upVelocity = -(pillVelocity?.yVelocity ?: 0f)
-                    pillVelocity?.recycle()
-                    pillVelocity = null
-                    val cancelled = motionEvent.actionMasked == MotionEvent.ACTION_CANCEL
-                    if (pillDragging) {
-                        // A cancel mid-drag is the system home gesture taking
-                        // over a swipe that was already going up: keep the dock.
-                        if (cancelled) {
-                            pillDragging = false
-                            finishDockShow()
-                        } else endPillDrag(dy, upVelocity)
-                    } else if (cancelled) {
-                        // Stolen before reaching the threshold: still a swipe
-                        // up if it got at least half way.
-                        if (dy >= pillThresholdPx / 2f && dy > 0) summonDock()
-                    } else if (motionEvent.actionMasked == MotionEvent.ACTION_UP) {
-                        val slop = ViewConfiguration.get(context).scaledTouchSlop
-                        if (hypot(motionEvent.rawX - collapsedDownX, dy) < slop) summonDock()
-                        else if (upVelocity > ViewConfiguration.get(context).scaledMinimumFlingVelocity)
-                            summonDock()
-                    }
-                }
-            }
-            return true
-        }
         gestureDetector.onTouchEvent(motionEvent)
         return false
     }
@@ -4659,50 +4798,29 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
     }
 
-    // ---- Fold awareness ----
-    //
-    // On a Fold, closing the phone moves the same display to the narrow
-    // cover screen (smallest width well under 600 dp); opening it moves back
-    // to the tablet-sized main screen. Like the One UI taskbar, the dock
-    // belongs on the main screen: folded, it and everything around it
-    // (pill, apps button, app menu) are hidden and let touches through;
-    // unfolded, they come back laid out for the main screen.
 
-    private var onCoverScreen = false
-
-    private fun isCoverScreen(config: Configuration) =
-        sharedPreferences.getBoolean("hide_on_cover_screen", true) &&
-                config.smallestScreenWidthDp in 1 until COVER_SCREEN_MAX_SW_DP
-
-    private fun applyCoverScreenState(config: Configuration) {
-        if (dock == null || !::dockLayoutParams.isInitialized) return
-        val cover = isCoverScreen(config)
-        if (cover == onCoverScreen) return
-        onCoverScreen = cover
-        if (cover) {
-            if (appMenuVisible) hideAppMenu()
-            dismissAppContextMenus()
-            removeDragOverlays()
-            hideSnapPreview()
-            dock!!.visibility = View.GONE
-            dockLayoutParams.flags =
-                dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        } else {
-            dock!!.visibility = View.VISIBLE
-            dockLayoutParams.flags =
-                dockLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            if (dockLayout.isGone) applyCollapsedGeometry() else applyDockWidth(update = false)
+    /** Folded, unfolded or landscape changed: lay out the dock and pill with that look. */
+    private fun applyLook(config: Configuration) {
+        val look = DockLooks.of(config)
+        if (look == currentLook) return
+        currentLook = look
+        if (dock == null || !::dockLayoutParams.isInitialized || !::dockLayout.isInitialized) return
+        if (dockLayout.isGone) applyCollapsedGeometry() else {
+            applyDockWidth(update = false)
+            dockLayoutParams.y = dockOffsetPx()
+            try {
+                windowManager.updateViewLayout(dock, dockLayoutParams)
+            } catch (_: Exception) {
+            }
         }
-        try {
-            windowManager.updateViewLayout(dock, dockLayoutParams)
-        } catch (_: Exception) {
-        }
+        layoutPill()
         updateAppsOrb()
     }
 
     private fun createViews(preferSecondary: Boolean = preferSecondaryDisplay) {
         context = DeviceUtils.getDisplayContext(this, preferSecondary)
         windowManager = context.getSystemService(WINDOW_SERVICE) as WindowManager
+        currentLook = DockLooks.of(context.resources.configuration)
         orientation = context.resources.configuration.orientation
         orientationValue =
             if (orientation == Configuration.ORIENTATION_PORTRAIT) "" else "_landscape"
@@ -4723,8 +4841,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             notificationLayout!!.notificationLayoutParams
         )
         applyTheme()
-        // Started while folded: hide on the cover screen straight away.
-        applyCoverScreenState(resources.configuration)
     }
 
     private fun createDock() {
@@ -4856,10 +4972,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         applyDockWidth(update = false)
         dockLayoutParams.flags =
             dockLayoutParams.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        handleLine = View(context).apply { visibility = View.GONE }
         dock!!.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        dock!!.addView(handleLine, LinearLayout.LayoutParams(pillWidthPx(), pillThicknessPx()))
-        styleHandleLine()
+        disableWindowMoveAnimation(dockLayoutParams)
         dock!!.edgeGripPx = Utils.dpToPx(context, DockResize.GRIP_DP)
         dock!!.edgeResizeListener = dockEdgeResizeListener
         dock!!.onUserInteraction = { scheduleDockCollapse() }
@@ -4867,6 +4981,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             updateDockGestureExclusion()
         }
         windowManager.addView(dock, dockLayoutParams)
+        createPillWindow()
         dock!!.post { updateAppsOrb() }
 
         //Dock handle
@@ -5060,6 +5175,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private fun removeAllViews() {
         try {
             dock?.let { windowManager.removeViewImmediate(it) }
+            pillWindow?.let { windowManager.removeViewImmediate(it) }
             dockHandle?.let { windowManager.removeViewImmediate(it) }
             appMenu?.let { windowManager.removeViewImmediate(it) }
             topRightCorner?.let { windowManager.removeViewImmediate(it) }
@@ -5069,6 +5185,9 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         }
 
         dock = null
+        pillWindow = null
+        pillWindowShown = false
+        handleLine = null
         dockHandle = null
         appMenu = null
         topRightCorner = null

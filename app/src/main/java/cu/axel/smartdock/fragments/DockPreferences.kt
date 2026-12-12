@@ -13,6 +13,7 @@ import cu.axel.smartdock.R
 import cu.axel.smartdock.preferences.SliderPreference
 import cu.axel.smartdock.dialogs.ColorPickerDialog
 import cu.axel.smartdock.services.DockService
+import cu.axel.smartdock.utils.DockLooks
 import cu.axel.smartdock.utils.DockResize
 
 class DockPreferences : PreferenceFragmentCompat() {
@@ -53,11 +54,11 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.valueFrom = 0f
                 slider.valueTo = DockService.MAX_DOCK_OFFSET_DP.toFloat()
                 // Clamp first: a stored value outside the range crashes the slider.
-                slider.value = (dockOffset.sharedPreferences!!.getString(dockOffset.key, "0")!!
+                slider.value = (DockLooks.getString(dockOffset.sharedPreferences!!, dockOffset.key, DockLooks.editing(dockOffset.sharedPreferences!!), "0")
                     .toIntOrNull() ?: 0).coerceIn(0, DockService.MAX_DOCK_OFFSET_DP).toFloat()
                 slider.addOnChangeListener { _, value, _ ->
                     dockOffset.sharedPreferences!!.edit {
-                        putString(dockOffset.key, value.toInt().toString())
+                        putString(DockLooks.key(dockOffset.key, DockLooks.editing(dockOffset.sharedPreferences!!)), value.toInt().toString())
                     }
                 }
             }
@@ -72,11 +73,11 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.valueFrom = DockService.PILL_MIN_WIDTH_DP.toFloat()
                 slider.valueTo = DockService.PILL_MAX_WIDTH_DP.toFloat()
                 // Clamp first: a stored value outside the range crashes the slider.
-                slider.value = (pillWidth.sharedPreferences!!.getString(pillWidth.key, "120")!!
+                slider.value = (DockLooks.getString(pillWidth.sharedPreferences!!, pillWidth.key, DockLooks.editing(pillWidth.sharedPreferences!!), "120")
                     .toIntOrNull() ?: 120).coerceIn(DockService.PILL_MIN_WIDTH_DP, DockService.PILL_MAX_WIDTH_DP).toFloat()
                 slider.addOnChangeListener { _, value, _ ->
                     pillWidth.sharedPreferences!!.edit {
-                        putString(pillWidth.key, value.toInt().toString())
+                        putString(DockLooks.key(pillWidth.key, DockLooks.editing(pillWidth.sharedPreferences!!)), value.toInt().toString())
                     }
                 }
             }
@@ -91,11 +92,11 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.valueFrom = DockService.PILL_MIN_THICKNESS_DP.toFloat()
                 slider.valueTo = DockService.PILL_MAX_THICKNESS_DP.toFloat()
                 // Clamp first: a stored value outside the range crashes the slider.
-                slider.value = (pillThickness.sharedPreferences!!.getString(pillThickness.key, "4")!!
+                slider.value = (DockLooks.getString(pillThickness.sharedPreferences!!, pillThickness.key, DockLooks.editing(pillThickness.sharedPreferences!!), "4")
                     .toIntOrNull() ?: 4).coerceIn(DockService.PILL_MIN_THICKNESS_DP, DockService.PILL_MAX_THICKNESS_DP).toFloat()
                 slider.addOnChangeListener { _, value, _ ->
                     pillThickness.sharedPreferences!!.edit {
-                        putString(pillThickness.key, value.toInt().toString())
+                        putString(DockLooks.key(pillThickness.key, DockLooks.editing(pillThickness.sharedPreferences!!)), value.toInt().toString())
                     }
                 }
             }
@@ -110,11 +111,11 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.valueFrom = 0.toFloat()
                 slider.valueTo = DockService.PILL_MAX_OFFSET_DP.toFloat()
                 // Clamp first: a stored value outside the range crashes the slider.
-                slider.value = (pillOffset.sharedPreferences!!.getString(pillOffset.key, "4")!!
+                slider.value = (DockLooks.getString(pillOffset.sharedPreferences!!, pillOffset.key, DockLooks.editing(pillOffset.sharedPreferences!!), "4")
                     .toIntOrNull() ?: 4).coerceIn(0, DockService.PILL_MAX_OFFSET_DP).toFloat()
                 slider.addOnChangeListener { _, value, _ ->
                     pillOffset.sharedPreferences!!.edit {
-                        putString(pillOffset.key, value.toInt().toString())
+                        putString(DockLooks.key(pillOffset.key, DockLooks.editing(pillOffset.sharedPreferences!!)), value.toInt().toString())
                     }
                 }
             }
@@ -138,9 +139,13 @@ class DockPreferences : PreferenceFragmentCompat() {
             }
         })
         findPreference<Preference>("pill_color")!!.setOnPreferenceClickListener { pref ->
+            val prefs = pref.sharedPreferences!!
+            val look = DockLooks.editing(prefs)
             ColorPickerDialog.show(
-                requireContext(), pref.sharedPreferences!!, "pill_color", "pill_alpha",
-                "#FFFFFF", 230
+                requireContext(), prefs, DockLooks.key("pill_color", look),
+                DockLooks.key("pill_alpha", look),
+                DockLooks.getString(prefs, "pill_color", look, "#FFFFFF"),
+                DockLooks.getInt(prefs, "pill_alpha", look, 230)
             )
             true
         }
@@ -156,11 +161,11 @@ class DockPreferences : PreferenceFragmentCompat() {
                 slider.valueFrom = DockResize.MIN_PERCENT.toFloat()
                 slider.valueTo = DockResize.MAX_PERCENT.toFloat()
                 slider.value = DockResize.parsePercent(
-                    dockWidth.sharedPreferences!!.getString(dockWidth.key, "100")
+                    DockLooks.getString(dockWidth.sharedPreferences!!, dockWidth.key, DockLooks.editing(dockWidth.sharedPreferences!!), "100")
                 ).toFloat()
                 slider.addOnChangeListener { _, value, _ ->
                     dockWidth.sharedPreferences!!.edit {
-                        putString(dockWidth.key, value.toInt().toString())
+                        putString(DockLooks.key(dockWidth.key, DockLooks.editing(dockWidth.sharedPreferences!!)), value.toInt().toString())
                     }
                 }
             }

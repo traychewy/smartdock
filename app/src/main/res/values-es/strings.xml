@@ -501,11 +501,14 @@
     <string name="pill_width_title">Ancho de la píldora</string>
     <string name="pill_thickness_title">Grosor de la píldora</string>
     <string name="pill_offset_title">Altura de la píldora sobre el borde inferior</string>
+    <string name="look_edit_title">Personalizando el aspecto para</string>
+    <string name="look_edit_summary">%s · el ancho y la altura del dock y la píldora de abajo se aplican a este aspecto</string>
+    <string name="look_unfolded">Desplegado</string>
+    <string name="look_folded">Plegado</string>
+    <string name="look_landscape">Horizontal</string>
     <string name="pill_swipe_sensitivity_title">Sensibilidad del deslizamiento en la píldora</string>
     <string name="pill_swipe_sensitivity_summary">Más alto responde a un deslizamiento más corto, antes de que el gesto de inicio del sistema lo tome</string>
     <string name="pill_color_title">Color de la píldora</string>
     <string name="pill_color_summary">Color y opacidad de la píldora</string>
     <!-- Fold awareness -->
-    <string name="hide_on_cover_screen_title">Ocultar en la pantalla exterior</string>
-    <string name="hide_on_cover_screen_summary">Con el Fold cerrado se ocultan el dock y la píldora; vuelven al abrirlo</string>
 </resources>

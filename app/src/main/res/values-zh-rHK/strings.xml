@@ -504,11 +504,14 @@
     <string name="pill_width_title">小橫條闊度</string>
     <string name="pill_thickness_title">小橫條粗幼</string>
     <string name="pill_offset_title">小橫條距底部高度</string>
+    <string name="look_edit_title">正在自訂的外觀</string>
+    <string name="look_edit_summary">%s · 下方的 Dock 寬度、高度和小橫條套用於此外觀</string>
+    <string name="look_unfolded">展開</string>
+    <string name="look_folded">摺疊</string>
+    <string name="look_landscape">橫向</string>
     <string name="pill_swipe_sensitivity_title">小橫條滑動靈敏度</string>
     <string name="pill_swipe_sensitivity_summary">數值越高，滑動越短即可觸發，搶在系統主畫面手勢之前</string>
     <string name="pill_color_title">小橫條顏色</string>
     <string name="pill_color_summary">小橫條的顏色及不透明度</string>
     <!-- Fold awareness -->
-    <string name="hide_on_cover_screen_title">在封面螢幕上隱藏</string>
-    <string name="hide_on_cover_screen_summary">Fold 合上時隱藏 Dock 及小橫條；打開後重新顯示</string>
 </resources>
