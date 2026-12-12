@@ -1141,7 +1141,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             // A split (One UI's own, 2 or 3 apps, 90:10 included) is already
             // up: moving one of its tasks crashes SystemUI, so no shell
             // commands — ask the system to open the app next to it instead.
-            val splitTasks = before.filter { modes[it.taskId] == SplitScreen.MODE_MULTI_WINDOW }
+            // Only a split that is on screen counts: an older split pair
+            // left in Recents keeps its split mode while hidden, and taking
+            // it for the current screen sent drops down the "add to the
+            // split" path, which opened the app over the one in front.
+            val splitTasks = before.filter {
+                modes[it.taskId] == SplitScreen.MODE_MULTI_WINDOW && SplitScreen.isVisible(it) != false
+            }
             if (splitTasks.isNotEmpty()) {
                 SplitScreen.log(
                     "a split is showing (#${splitTasks.joinToString { "${it.taskId}" }}): LAUNCH_ADJACENT, no shell commands"
