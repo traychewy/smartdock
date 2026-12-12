@@ -71,6 +71,7 @@
     <string name="center_app_menu">應用程式選單置中</string>
     <string name="app_launch">應用程式啟動</string>
     <string name="launch_mode_title">預設應用程式啟動模式</string>
+    <string name="launch_mode_dynamic">動態（與已開啟的應用程式分割畫面）</string>
     <string name="standard">標準</string>
     <string name="maximized">最大化</string>
     <string name="portrait">直向</string>

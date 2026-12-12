@@ -71,6 +71,7 @@
     <string name="center_app_menu">Menú de aplicaciones centrado</string>
     <string name="app_launch">Lanzamiento de aplicaciones</string>
     <string name="launch_mode_title">Modo de inicio de aplicación predeterminado</string>
+    <string name="launch_mode_dynamic">Dinámico (dividir junto a la app abierta)</string>
     <string name="standard">Estándar</string>
     <string name="maximized">Maximizado</string>
     <string name="portrait">Retrato</string>

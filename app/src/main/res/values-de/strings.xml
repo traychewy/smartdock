@@ -71,6 +71,7 @@
     <string name="center_app_menu">Zentriertes App Menü</string>
     <string name="app_launch">App start</string>
     <string name="launch_mode_title">Standart App Startmodus</string>
+    <string name="launch_mode_dynamic">Dynamisch (neben der offenen App teilen)</string>
     <string name="standard">Standart</string>
     <string name="maximized">Maximimiert</string>
     <string name="portrait">Portrait</string>

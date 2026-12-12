@@ -1085,7 +1085,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
      */
     private fun launchIntoSplit(
         packageName: String, app: App?, runningTask: AppTask?, plan: DropPlan.Split,
-        pinnedShortcutOnly: Boolean
+        pinnedShortcutOnly: Boolean, quiet: Boolean = false
     ) {
         val position = DragLaunch.splitPositionFor(plan.zone)
         // Don't wait for the throttle here: try a rebuild right now.
@@ -1138,11 +1138,17 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 for (t in before) {
                     val pkg = pkgOf(t) ?: continue
                     if (pkg == packageName) continue
+                    // The activity type decides when it can be read: Smart
+                    // Dock itself has a home activity, so a package check
+                    // threw out its settings screen. Package lists only
+                    // stand in when the type is unreadable.
                     val type = SplitScreen.activityType(t)
-                    val isHome = pkg in homes || pkg == home ||
-                            (type != null && type != SplitScreen.ACTIVITY_TYPE_STANDARD)
-                    if (isHome) return@run null
+                    val isHome = if (type != null) type != SplitScreen.ACTIVITY_TYPE_STANDARD
+                    else pkg in homes || pkg == home
                     if (SplitScreen.isVisible(t) == false) continue
+                    if (isHome) return@run null
+                    // A pop-up over the app is not what gets split: look under it.
+                    if (modes[t.taskId] == SplitScreen.MODE_FREEFORM) continue
                     return@run t
                 }
                 null
@@ -1163,7 +1169,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             )
             if (partner == null) {
                 // Nothing to pair with: still open the app, full screen.
-                Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
+                if (!quiet) Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
                 if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
                 else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
                     launchPlain(packageName, app, plan.displayId)
@@ -1269,14 +1275,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private fun launchPlain(packageName: String, app: App?, displayId: Int) {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         if (intent == null || (app != null && app.userHandle != Process.myUserHandle())) {
-            launchApp(null, packageName, null, app, displayId, rememberMode = false)
+            launchApp("fullscreen", packageName, null, app, displayId, rememberMode = false)
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             startActivity(intent)
         } catch (e: Exception) {
-            launchApp(null, packageName, null, app, displayId, rememberMode = false)
+            launchApp("fullscreen", packageName, null, app, displayId, rememberMode = false)
         }
     }
 
@@ -1284,14 +1290,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private fun launchAdjacent(packageName: String, app: App?) {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         if (intent == null) {
-            launchApp(null, packageName, null, app, rememberMode = false)
+            launchApp("fullscreen", packageName, null, app, rememberMode = false)
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         try {
             startActivity(intent)
         } catch (e: Exception) {
-            launchApp(null, packageName, null, app, rememberMode = false)
+            launchApp("fullscreen", packageName, null, app, rememberMode = false)
         }
     }
 
@@ -2664,6 +2670,24 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 ) && packageName != null
             )
                 db.saveLaunchMode(packageName, launchMode)
+
+        // Dynamic: split next to the app on screen (native, the tapped app
+        // on the right); from a home screen it opens full screen.
+        if (launchMode == "dynamic" && boundsOverride == null) {
+            if (packageName != null && intent == null && !newInstance &&
+                displayId == Display.DEFAULT_DISPLAY &&
+                (app == null || app.userHandle == Process.myUserHandle())
+            ) {
+                if (appMenuVisible) hideAppMenu()
+                launchIntoSplit(
+                    packageName, app, null,
+                    DropPlan.Split(displayId, Rect(), SnapZones.SnapZone.RIGHT_HALF),
+                    pinnedShortcutOnly = false, quiet = true
+                )
+                return
+            }
+            launchMode = "fullscreen"
+        }
 
         // F7: a remembered per-app geometry launches as the "custom"
         // mode; if the geometry is gone (old DB, cleared row) the standard

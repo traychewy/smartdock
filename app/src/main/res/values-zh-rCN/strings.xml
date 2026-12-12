@@ -71,6 +71,7 @@
     <string name="center_app_menu">居中应用菜单</string>
     <string name="app_launch">应用启动</string>
     <string name="launch_mode_title">默认应用启动模式</string>
+    <string name="launch_mode_dynamic">动态（与已打开的应用分屏）</string>
     <string name="standard">标准</string>
     <string name="maximized">最大化</string>
     <string name="portrait">竖屏</string>

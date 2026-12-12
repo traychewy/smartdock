@@ -71,6 +71,7 @@
     <string name="center_app_menu">ਸੈਂਟਰ ਐਪ ਮੀਨੂ</string>
     <string name="app_launch">ਐਪ ਲਾਂਚ</string>
     <string name="launch_mode_title">ਐਪ ਲਾਂਚ ਮੋਡ</string>
+    <string name="launch_mode_dynamic">ਡਾਇਨਾਮਿਕ (ਖੁੱਲ੍ਹੀ ਐਪ ਦੇ ਨਾਲ ਸਪਲਿਟ)</string>
     <string name="standard">ਮਿਆਰੀ</string>
     <string name="maximized">ਵੱਧ ਤੋਂ ਵੱਧ</string>
     <string name="portrait">ਪੋਰਟਰੇਟ</string>
