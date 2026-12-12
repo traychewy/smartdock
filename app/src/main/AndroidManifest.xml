@@ -74,6 +74,16 @@
         </activity>
         <activity android:name=".activities.DebugActivity" />
 
+        <!-- Invisible trampoline that opens two apps in native split screen. -->
+        <activity
+            android:name=".activities.SplitLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="false"
+            android:resizeableActivity="true"
+            android:taskAffinity="cu.axel.smartdock.split"
+            android:theme="@style/AppTheme.SplitTrampoline" />
+
         <service
             android:name=".services.DockService"
             android:exported="false"

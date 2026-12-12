@@ -95,6 +95,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
+import cu.axel.smartdock.activities.SplitLaunchActivity
 import cu.axel.smartdock.INotificationCallback
 import cu.axel.smartdock.INotificationServiceBridge
 import cu.axel.smartdock.R
@@ -1096,8 +1097,14 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             if (wrapper == null || !wrapper.isAlive() || !DeviceUtils.hasShizukuPermission()) {
                 // No task list without Shizuku: assume an app is in front
                 // and split it; the toggle itself needs no Shizuku.
-                SplitScreen.log("no Shizuku [${DockServiceState.wrapperStatus}]: splitting whatever is in front")
-                toggleSplitThenAdjacent(packageName, app, null, null, position)
+                // No task list without Shizuku: the focused app (tracked
+                // from accessibility events) is the partner.
+                val focused = AppUtils.currentApp.takeIf {
+                    it.isNotBlank() && it != packageName && it !in homePackages()
+                }
+                SplitScreen.log("no Shizuku [${DockServiceState.wrapperStatus}]: partner from focus: ${focused ?: "none"}")
+                if (focused != null) splitWithTrampoline(packageName, app, focused, null, null, position)
+                else toggleSplitThenAdjacent(packageName, app, null, null, position)
                 return
             }
             val home = homePackage()
@@ -1175,9 +1182,54 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                     launchPlain(packageName, app, plan.displayId)
                 return
             }
-            toggleSplitThenAdjacent(packageName, app, partner, wrapper, position)
+            splitWithTrampoline(packageName, app, pkgOf(partnerTask!!)!!, partner, wrapper, position)
         } catch (t: Throwable) {
             SplitScreen.log("failed: $t")
+        }
+    }
+
+    /**
+     * Native split through [SplitLaunchActivity]: since Android 12L an
+     * adjacent launch only splits when it comes from a full-screen activity,
+     * so the trampoline opens one app next to itself and the other in its
+     * own place. The adjacent app goes to the side stage (right or bottom by
+     * default), so the dropped app is the adjacent one for a right-edge drop.
+     * With Shizuku the result is checked: the halves are swapped if needed,
+     * and if no split came up the accessibility toggle is tried instead.
+     */
+    private fun splitWithTrampoline(
+        packageName: String, app: App?, partnerPkg: String, partnerTask: Int?,
+        wrapper: ActivityManagerWrapper?, position: Int
+    ) {
+        if (app != null && app.userHandle != Process.myUserHandle()) {
+            // A work-profile app can't be started from the trampoline.
+            toggleSplitThenAdjacent(packageName, app, partnerTask, wrapper, position)
+            return
+        }
+        val (adjacent, stage) =
+            if (position == 1) packageName to partnerPkg else partnerPkg to packageName
+        SplitScreen.log("trampoline: $adjacent next to it, $stage in its place")
+        try {
+            SplitLaunchActivity.start(context, adjacent, stage)
+        } catch (t: Throwable) {
+            SplitScreen.log("trampoline failed to start: $t")
+            toggleSplitThenAdjacent(packageName, app, partnerTask, wrapper, position)
+            return
+        }
+        if (wrapper == null) return
+        splitExecutor.execute {
+            try {
+                val up = waitForSplit(wrapper)
+                SplitScreen.log("after trampoline: split showing $up")
+                if (up) fixSplitSide(wrapper, packageName, partnerTask, position)
+                else collapseHandler.post {
+                    SplitScreen.log("no split from the trampoline: trying the split toggle")
+                    toggleSplitThenAdjacent(packageName, app, partnerTask, wrapper, position)
+                }
+                collapseHandler.post { updateRunningTasks() }
+            } catch (t: Throwable) {
+                SplitScreen.log("failed: $t")
+            }
         }
     }
 
