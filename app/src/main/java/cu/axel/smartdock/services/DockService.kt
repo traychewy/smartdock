@@ -198,6 +198,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         const val PILL_MAX_THICKNESS_DP = 12
         const val PILL_MAX_OFFSET_DP = 48
         const val PILL_TOUCH_PAD_DP = 14
+        // How far the pill's grab area reaches above the system gesture strip.
+        const val PILL_GRAB_ABOVE_STRIP_DP = 28
 
         /** Show animation: a plain slide up from below, no bounce. */
         const val SHOW_ANIM_MS = 260L
@@ -225,6 +227,8 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         const val SPLIT_FRONT_SETTLE_MS = 250L
         // Without Shizuku there is no task list to watch: a fixed wait (Splitz uses 1 s).
         const val SPLIT_BLIND_WAIT_MS = 900L
+        // After the split action, before reading which side the app is on.
+        const val SPLIT_SIDE_CHECK_MS = 900L
 
         /** How long two windows' copies of one outside touch may be apart. */
         const val OUTSIDE_TOUCH_WINDOW_MS = 120L
@@ -365,7 +369,6 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private var pillWindow: FrameLayout? = null
     private lateinit var pillParams: WindowManager.LayoutParams
     private var pillWindowShown = false
-    private var pillDownInStrip = false
     // Height of the system's bottom gesture strip, from the window insets.
     private var gestureInsetPx = 0
     // Folded / unfolded / landscape: which look's settings apply now.
@@ -822,6 +825,15 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                 // through the normal intent path.
                 if (!launchPinnedShortcutIfAny(app.packageName))
                     launchApp(null, app.packageName)
+            } else if (getDefaultLaunchMode(app.packageName) == "dynamic") {
+                // Already running: bring it in next to the app on screen
+                // (or just to the front when it is the one on screen).
+                if (appMenuVisible) hideAppMenu()
+                launchIntoSplit(
+                    app.packageName, null, tasks[0],
+                    DropPlan.Split(Display.DEFAULT_DISPLAY, Rect(), SnapZones.SnapZone.RIGHT_HALF),
+                    pinnedShortcutOnly = false, quiet = true
+                )
             } else
                 activityManager.moveTaskToFront(taskId, 0)
         } else if (tasks.size > 1) {
@@ -1205,11 +1217,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
                         "; dropped app running: ${runningTask?.id ?: "no"}"
             )
             if (partner == null) {
-                // Nothing to pair with: still open the app, full screen.
-                if (!quiet) Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
+                // Nothing to pair with: open the app, then (for an edge drop)
+                // split it with One UI's own "Select app" picker in the
+                // other half. A Dynamic tap just opens it full screen.
                 if (runningTask != null) activityManager.moveTaskToFront(runningTask.id, 0)
                 else if (!(pinnedShortcutOnly && launchPinnedShortcutIfAny(packageName)))
                     launchPlain(packageName, app, plan.displayId)
+                if (!quiet) splitWithPicker(packageName, wrapper, position)
                 return
             }
             splitWithTrampoline(packageName, app, pkgOf(partnerTask!!)!!, partner, wrapper, position)
@@ -1380,6 +1394,57 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             startActivity(intent)
         } catch (e: Exception) {
             launchApp("fullscreen", packageName, null, app, rememberMode = false)
+        }
+    }
+
+    /**
+     * The dropped app is opening full screen with nothing to pair it with:
+     * once it is in front, Android's own split action (the accessibility
+     * "toggle split screen") splits it and One UI fills the other half with
+     * its "Select app" picker, as from Recents. With Shizuku the app's side
+     * is then matched to the edge it was dropped on.
+     */
+    private fun splitWithPicker(packageName: String, wrapper: ActivityManagerWrapper?, position: Int) {
+        SplitScreen.log("no partner: opening the app, then One UI's app picker")
+        splitExecutor.execute {
+            try {
+                var inFront = false
+                if (wrapper == null) Thread.sleep(SPLIT_BLIND_WAIT_MS)
+                else {
+                    val deadline = SystemClock.elapsedRealtime() + SPLIT_WAIT_MS
+                    while (!inFront && SystemClock.elapsedRealtime() < deadline) {
+                        val top = wrapper.getRunningTasks(1).firstOrNull()
+                        inFront = top != null && (top.topActivity?.packageName
+                            ?: top.baseActivity?.packageName) == packageName &&
+                                SplitScreen.isVisible(top) != false
+                        if (!inFront) Thread.sleep(100)
+                    }
+                }
+                Thread.sleep(SPLIT_FRONT_SETTLE_MS)
+                collapseHandler.post {
+                    val toggled = try {
+                        performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                    } catch (t: Throwable) {
+                        SplitScreen.log("split action threw: $t")
+                        false
+                    }
+                    SplitScreen.log("app in front: ${if (wrapper == null) "?" else inFront}; split action -> $toggled")
+                    if (!toggled) {
+                        Toast.makeText(context, R.string.split_needs_partner, Toast.LENGTH_SHORT).show()
+                        return@post
+                    }
+                    if (wrapper != null) splitExecutor.execute {
+                        try {
+                            Thread.sleep(SPLIT_SIDE_CHECK_MS)
+                            SplitScreen.log("after split action: " + describeSplit(wrapper))
+                            fixSplitSide(wrapper, packageName, null, position)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                SplitScreen.log("failed: $t")
+            }
         }
     }
 
@@ -1608,8 +1673,22 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         return if (id != 0) resources.getDimensionPixelSize(id) else 0
     }
 
-    /** Height of the pill line above the screen bottom: on top of the gesture strip, or higher if set. */
-    private fun pillLiftPx() = maxOf(pillOffsetPx(), systemGestureStripPx())
+    /** Height of the pill line above the screen bottom: exactly as set. */
+    private fun pillLiftPx() = pillOffsetPx()
+
+    /**
+     * Height of the pill window. The line may sit low, inside the system
+     * gesture strip, but the window always reaches PILL_GRAB_ABOVE_STRIP_DP
+     * above that strip: a swipe that starts there (just above the line) is
+     * the pill's, not the home gesture's.
+     */
+    private fun pillWindowHeightPx(): Int {
+        val pad = Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
+        return maxOf(
+            pillLiftPx() + pillThicknessPx() + 2 * pad,
+            systemGestureStripPx() + Utils.dpToPx(context, PILL_GRAB_ABOVE_STRIP_DP)
+        )
+    }
 
     /**
      * Size the pill window: wider than the line, reaching above it for an
@@ -1621,7 +1700,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         styleHandleLine()
         val pad = Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
         pillParams.width = pillWidthPx() + 4 * pad
-        pillParams.height = pillLiftPx() + pillThicknessPx() + 2 * pad
+        pillParams.height = pillWindowHeightPx()
         pillParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         pillParams.x = 0
         pillParams.y = 0
@@ -1732,7 +1811,7 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         disableWindowMoveAnimation(pillParams)
         val pad = Utils.dpToPx(context, PILL_TOUCH_PAD_DP)
         pillParams.width = pillWidthPx() + 4 * pad
-        pillParams.height = pillLiftPx() + pillThicknessPx() + 2 * pad
+        pillParams.height = pillWindowHeightPx()
         pillParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         pillParams.x = 0
         pillParams.y = 0
@@ -1757,11 +1836,10 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
         val dy = collapsedDownY - motionEvent.rawY
         when (motionEvent.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // Inside the gesture strip the system takes the touch anyway:
-                // leave it alone rather than fight the home gesture.
-                val screenBottom = DeviceUtils.getDisplayBounds(context, dockDisplayId()).bottom
-                pillDownInStrip = motionEvent.rawY >= screenBottom - systemGestureStripPx()
-                if (pillDownInStrip) return false
+                // A touch that starts inside the system gesture strip can be
+                // taken by the home gesture at any moment (ACTION_CANCEL);
+                // the pill still follows it until then and keeps the dock
+                // if the swipe was already going up.
                 collapsedDownX = motionEvent.rawX
                 collapsedDownY = motionEvent.rawY
                 pillDragging = false
@@ -1772,13 +1850,11 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (pillDownInStrip) return false
                 pillVelocity?.addMovement(motionEvent)
                 onPillDrag(dy)
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (pillDownInStrip) return false
                 pillVelocity?.addMovement(motionEvent)
                 pillVelocity?.computeCurrentVelocity(1000)
                 val upVelocity = -(pillVelocity?.yVelocity ?: 0f)
@@ -2934,6 +3010,13 @@ class DockService : AccessibilityService(), OnSharedPreferenceChangeListener, On
     private fun getDefaultLaunchMode(app: String?): String {
         if (app == null)
             return "standard"
+        // Dynamic as the default applies to every app: a mode remembered
+        // from an earlier "Open as" choice would otherwise replace it, which
+        // is why taps still opened apps full screen over the one on screen.
+        if (sharedPreferences.getString("launch_mode", "standard") == "dynamic")
+            return if (AppUtils.isGame(packageManager, app) &&
+                sharedPreferences.getBoolean("launch_games_fullscreen", true)
+            ) "fullscreen" else "dynamic"
         val mode: String? = db.getLaunchMode(app)
         return if (sharedPreferences.getBoolean("remember_launch_mode", true) && mode != null)
             mode
